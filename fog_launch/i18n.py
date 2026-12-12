@@ -51,6 +51,21 @@ GERMAN = {
     "Ready": "Bereit",
     "Done: {what}": "Fertig: {what}",
     "Clear log": "Protokoll leeren",
+    "Copy log": "Protokoll kopieren",
+    "Log copied.": "Protokoll kopiert.",
+    "Fog Launch is still working. Stop it and close? Games that are already running stay open.":
+        "Fog Launch arbeitet noch. Abbrechen und schliessen? Bereits laufende Spiele bleiben offen.",
+    "There are changes that are not saved in: {tabs}. Close anyway?":
+        "Nicht gespeicherte Änderungen in: {tabs}. Trotzdem schliessen?",
+    "'{name}' has changes that are not saved. Discard them?":
+        "«{name}» hat nicht gespeicherte Änderungen. Verwerfen?",
+    "Fog Launch is already open. Use that window; two windows would overwrite each other's settings.":
+        "Fog Launch ist schon offen. Nimm dieses Fenster; zwei Fenster würden sich gegenseitig die "
+        "Einstellungen überschreiben.",
+    "Fog Launch's settings file could not be read, so it starts with empty settings. Your profiles are not "
+    "affected. The unreadable file was kept as '{file}'.":
+        "Die Einstellungsdatei von Fog Launch liess sich nicht lesen; es startet mit leeren Einstellungen. "
+        "Deine Profile sind nicht betroffen. Die unlesbare Datei liegt als «{file}» bereit.",
     "Browse…": "Wählen…",
     "New…": "Neu…",
     "Rename…": "Umbenennen…",

@@ -2,14 +2,16 @@
 
 import json
 import os
+import stat
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from fog_launch import cli, windows
+from fog_launch import cli, ini, windows
 from fog_launch.core import UnknownLegendary, check_position
-from fog_launch.store import Cipher, FogError
+from fog_launch.store import Cipher, Config, FogError
 
 from .test_fog_launch import Sandbox
 
@@ -173,11 +175,53 @@ class EncryptionTests(Sandbox):
         plain, sealed = self.files("one")
         self.manager.open_signin("one")  # Legendary started …
         self.assertTrue(plain.exists())
-        # … and Fog Launch crashed before closing it
+        # … and Fog Launch crashed before closing it: the system drops the locks of a process that is gone
+        self.manager._in_use["one"]._file.close()
         restarted = type(self.manager)(self.manager.config, XorCipher())
         restarted.seal_leftovers()
         self.assertFalse(plain.exists())
         self.assertTrue(sealed.exists())
+        self.assertEqual(list(plain.parent.glob("fogopen.*")), [])
+
+    def other_process(self):
+        """A second Fog Launch on the same folders, as a desktop shortcut started beside the window is."""
+        return type(self.manager)(type(self.manager.config)(self.manager.config.dir), XorCipher())
+
+    def test_a_second_fog_launch_does_not_take_a_sign_in_that_is_in_use(self):
+        self.signed_in("one")
+        self.manager.set_encryption(True)
+        plain, sealed = self.files("one")
+        self.manager.open_signin("one")  # the window: Legendary is running
+        self.other_process().seal_leftovers()  # a shortcut starts and tidies up
+        self.assertTrue(plain.exists(), "taken away while Legendary used it")
+        self.manager.close_signin("one")
+        self.assertFalse(plain.exists())
+        self.assertEqual(self.manager.account_name("one"), "Epic one")
+
+    def test_the_last_of_two_fog_launches_encrypts_the_sign_in(self):
+        self.signed_in("one")
+        self.manager.set_encryption(True)
+        plain, sealed = self.files("one")
+        other = self.other_process()
+        self.manager.open_signin("one")
+        other.open_signin("one")
+        other.close_signin("one")
+        self.assertTrue(plain.exists(), "the first one still needs it")
+        self.manager.close_signin("one")
+        self.assertFalse(plain.exists())
+        self.assertEqual(other.account_name("one"), "Epic one")
+        self.assertEqual(list(plain.parent.glob("fogopen.*")), [])
+
+    def test_a_folder_that_is_no_profile_does_not_stop_the_encryption(self):
+        self.signed_in("one")
+        (self.root / "profiles" / "$RECYCLE.BIN").mkdir()
+        (self.root / "profiles" / ".hidden").mkdir()
+        self.assertEqual(self.manager.profiles(), ["one"])
+        self.manager.set_encryption(True)
+        self.manager.open_signin("one")
+        self.manager._in_use["one"]._file.close()  # crashed
+        self.other_process().seal_leftovers()
+        self.assertFalse(self.files("one")[0].exists())
 
     def test_turning_it_off_restores_the_plain_files(self):
         self.signed_in("one")
@@ -203,6 +247,72 @@ class EncryptionTests(Sandbox):
         with self.assertRaises(FogError):
             self.manager.set_encryption(True)
         self.assertFalse(self.manager.encrypting)
+
+
+class InterruptedSequenceTests(Sandbox):
+    def preset(self):
+        text, encoding = self.manager.read_preset("graphics", None)
+        self.manager.write_preset("graphics", "low", ini.graphics_to_text(text, {"width": 1280}), encoding)
+
+    def test_a_file_left_read_only_is_unlocked_at_the_next_start(self):
+        self.preset()
+        self.manager.apply_preset("graphics", "low", lock=True)
+        self.assertFalse(self.settings.stat().st_mode & stat.S_IWRITE)
+        self.manager._presets_locked._file.close()  # the window was closed or crashed mid-sequence
+        restarted = type(self.manager)(Config(self.manager.config.dir))
+        self.assertEqual(restarted.unlock_leftovers(), 1)
+        self.assertTrue(self.settings.stat().st_mode & stat.S_IWRITE)
+        self.assertEqual(restarted.unlock_leftovers(), 0)
+
+    def test_a_running_sequence_keeps_its_lock(self):
+        self.preset()
+        self.manager.apply_preset("graphics", "low", lock=True)
+        self.assertEqual(self.manager.unlock_leftovers(), 0)
+        self.assertEqual(type(self.manager)(Config(self.manager.config.dir)).unlock_leftovers(), 0)
+        self.assertFalse(self.settings.stat().st_mode & stat.S_IWRITE)
+        self.manager.unlock_preset("graphics")
+        self.assertTrue(self.settings.stat().st_mode & stat.S_IWRITE)
+        self.assertFalse((self.manager.config.dir / "locked.json").exists())
+
+    def test_a_file_the_user_made_read_only_is_left_alone(self):
+        self.settings.chmod(self.settings.stat().st_mode & ~stat.S_IWRITE)
+        self.addCleanup(self.manager.unlock, self.settings)
+        self.assertEqual(self.manager.unlock_leftovers(), 0)
+        self.assertFalse(self.settings.stat().st_mode & stat.S_IWRITE)
+
+
+class SettingsFileTests(unittest.TestCase):
+    def folder(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        return Path(temp.name)
+
+    def test_an_unreadable_settings_file_is_kept(self):
+        folder = self.folder()
+        (folder / "config.json").write_text('{"sequences": {"Duo"', encoding="utf-8")
+        config = Config(folder)
+        self.assertEqual(config.unreadable, folder / "config.json.broken")
+        config.save()
+        self.assertEqual((folder / "config.json.broken").read_text(encoding="utf-8"), '{"sequences": {"Duo"')
+
+    def test_a_missing_settings_file_is_a_first_start(self):
+        self.assertIsNone(Config(self.folder()).unreadable)
+
+    def test_damaged_values_do_not_stop_the_program(self):
+        folder = self.folder()
+        (folder / "config.json").write_text(json.dumps({
+            "library": 5, "trusted_legendary": "abc", "launch_args": None, "future_key": 1,
+            "sequences": {"ok": {"delay": 5, "entries": [{"profile": "one"}, "junk", {"profile": ""}]},
+                          "bad": "text", "bare": {}},
+        }), encoding="utf-8")
+        config = Config(folder)
+        self.assertIsNone(config.unreadable)
+        self.assertIsNone(config.get("library"))
+        self.assertEqual(config.get("trusted_legendary"), [])
+        self.assertEqual(config.get("launch_args"), "")
+        self.assertEqual(config.get("future_key"), 1)
+        self.assertEqual(config.get("sequences"), {"ok": {"delay": 5, "entries": [{"profile": "one"}]},
+                                                   "bare": {"entries": []}})
 
 
 class LegendaryCheckTests(Sandbox):

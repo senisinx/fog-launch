@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
 import stat
@@ -21,13 +22,15 @@ from pathlib import Path
 from typing import Any
 
 from . import ini
-from .store import Cipher, Config, FogError, default_cipher, read_json, write_bytes_atomic, write_json
+from .store import Cipher, Config, FileLock, FogError, default_cipher, read_json, write_bytes_atomic, write_json
 
 GAME_APP = "Brill"  # Epic's internal name for Dead by Daylight
 GAME_EXE = "DeadByDaylight.exe"
 LOGIN_URL = "https://legendary.gl/epiclogin"
 KEPT_BACKUPS = 10
 SEALED = "user.json.fogsealed"
+IN_USE = "fogopen.*.lock"  # one per Fog Launch process that has a profile's sign-in readable
+GATE = "foggate.lock"      # held for the moment a sign-in is encrypted or decrypted
 
 # SHA-256 of official Legendary builds from github.com/legendary-gl/legendary/releases.
 KNOWN_LEGENDARY = {
@@ -82,6 +85,13 @@ def split_arguments(text: str) -> list[str]:
     ]
 
 
+def valid_name(name: str) -> bool:
+    try:
+        return check_name(name) == name
+    except FogError:
+        return False
+
+
 class UnknownLegendary(FogError):
     """The Legendary file is not one of the known official builds."""
 
@@ -109,6 +119,8 @@ class Manager:
         self.cipher = cipher or default_cipher()
         self._open: dict[str, int] = {}
         self._open_lock = threading.Lock()
+        self._in_use: dict[str, FileLock] = {}
+        self._presets_locked = FileLock(self.config.dir / "presets.lock")
         self._checked: dict[tuple[str, int, int], str] = {}
 
     # ------------------------------------------------------------- locations
@@ -216,7 +228,12 @@ class Manager:
         library = self.library
         if not library or not library.is_dir():
             return []
-        return sorted((p.name for p in library.iterdir() if p.is_dir()), key=str.casefold)
+        try:
+            names = [p.name for p in library.iterdir() if p.is_dir()]
+        except OSError:
+            return []
+        # A folder whose name is no profile name (made by hand, or by another program) is not a profile.
+        return sorted((name for name in names if valid_name(name)), key=str.casefold)
 
     def profile_dir(self, name: str) -> Path:
         if not self.library:
@@ -413,7 +430,7 @@ class Manager:
         try:
             if not name:
                 self.backup(kind)
-                self.unlock(file)
+                self.unlock_preset(kind)
             ini.write_ini(file, text, encoding)
         except OSError as error:
             raise FogError("'{file}' could not be written: {error}", file=file, error=error) from error
@@ -467,9 +484,63 @@ class Manager:
             self.unlock(target)
             shutil.copyfile(source, target)
             if lock:
+                self._presets_locked.acquire()
+                self._note_locked(target, True)
                 self.lock(target)
         except OSError as error:
             raise FogError("The preset '{name}' could not be applied: {error}", name=name, error=error) from error
+
+    # A locked file is written down, so that a crash or a closed window cannot
+    # leave the game's settings read-only for good: the next start unlocks it.
+
+    @property
+    def _locked_file(self) -> Path:
+        return self.config.dir / "locked.json"
+
+    def _locked(self) -> list[str]:
+        noted = read_json(self._locked_file)
+        return [path for path in noted if isinstance(path, str)] if isinstance(noted, list) else []
+
+    def _note_locked(self, file: Path, on: bool) -> None:
+        noted = [path for path in self._locked() if path != str(file)]
+        if on:
+            noted.append(str(file))
+        if noted:
+            write_json(self._locked_file, noted)
+        else:
+            self._locked_file.unlink(missing_ok=True)
+
+    def unlock_preset(self, kind: str) -> None:
+        """Make the game's file writable again after a launch sequence."""
+        file = self.ini_path(kind)
+        try:
+            self.unlock(file)
+            self._note_locked(file, False)
+        except OSError:
+            pass  # still written down: the next start tries again
+        if not self._locked():
+            self._presets_locked.release()
+
+    def unlock_leftovers(self) -> int:
+        """Unlock files a sequence left read-only when it was cut short. Returns how many."""
+        noted = self._locked()
+        if not noted or self._presets_locked.held:
+            return 0
+        probe = FileLock(self._presets_locked.path)
+        if not probe.acquire():
+            return 0  # another Fog Launch is in the middle of a sequence
+        try:
+            count = 0
+            for path in noted:
+                try:
+                    self.unlock(Path(path))
+                    count += 1
+                except OSError:
+                    continue
+                self._note_locked(Path(path), False)
+            return count
+        finally:
+            probe.release()
 
     # ------------------------------------------------------- launch sequences
 
@@ -555,13 +626,45 @@ class Manager:
         if sealed.is_file() and not plain.exists():
             write_bytes_atomic(plain, self.cipher.unprotect(sealed.read_bytes()))
 
+    # A window and a desktop shortcut, or two shortcuts, can run at the same
+    # time. Each process that has a sign-in readable holds a lock file next to
+    # it; the sign-in is only encrypted again by the last one to let go.
+
+    def _gate(self, profile: str) -> FileLock:
+        folder = self.profile_dir(profile) / "legendary"
+        return FileLock(folder / GATE, keep=os.name != "nt")
+
+    def _used_elsewhere(self, profile: str) -> bool:
+        """Whether another Fog Launch process has this profile's sign-in readable right now."""
+        folder = self.profile_dir(profile) / "legendary"
+        own = self._in_use.get(profile)
+        used = False
+        try:
+            marks = list(folder.glob(IN_USE))
+        except OSError:
+            return False
+        for mark in marks:
+            if own is not None and mark == own.path:
+                continue
+            probe = FileLock(mark)
+            if probe.acquire():
+                probe.release()  # left by a process that is gone
+            else:
+                used = True
+        return used
+
     def open_signin(self, profile: str) -> None:
         """Make the sign-in readable for Legendary. Pair every call with close_signin."""
         if not self.encrypting:
             return
         with self._open_lock:
             if self._open.get(profile, 0) == 0:
-                self._unseal(profile)
+                folder = self.profile_dir(profile) / "legendary"
+                with self._gate(profile):
+                    mark = FileLock(folder / IN_USE.replace("*", f"{os.getpid()}-{secrets.token_hex(4)}"))
+                    if folder.is_dir() and mark.acquire():
+                        self._in_use[profile] = mark
+                    self._unseal(profile)
             self._open[profile] = self._open.get(profile, 0) + 1
 
     def close_signin(self, profile: str) -> None:
@@ -574,21 +677,33 @@ class Manager:
                 return
             self._open.pop(profile, None)
             try:
-                self._seal(profile)
+                with self._gate(profile):
+                    mark = self._in_use.pop(profile, None)
+                    if mark is not None:
+                        mark.release()
+                    if not self._used_elsewhere(profile):  # else the other process encrypts it when done
+                        self._seal(profile)
             except (OSError, FogError):
                 pass  # tried again at the next start; the sign-in stays usable
 
     def seal_leftovers(self) -> None:
-        """Encrypt sign-ins that a crash left readable. Only call while nothing runs."""
+        """Encrypt sign-ins that a crash left readable.
+
+        A sign-in that this or another Fog Launch has open for Legendary right
+        now is left alone: taking it away would sign that profile out.
+        """
         if not self.encrypting:
             return
         for profile in self.profiles():
             plain, _sealed = self._signin_files(profile)
-            if plain.exists():
-                try:
-                    self._seal(profile)
-                except (OSError, FogError):
-                    pass
+            if not plain.exists() or self._open.get(profile):
+                continue
+            try:
+                with self._gate(profile):
+                    if plain.exists() and not self._used_elsewhere(profile):
+                        self._seal(profile)
+            except (OSError, FogError):
+                pass
 
     def set_encryption(self, on: bool) -> int:
         """Encrypt or decrypt the sign-ins of all profiles. Returns how many changed."""
@@ -599,6 +714,8 @@ class Manager:
             plain, sealed = self._signin_files(profile)
             try:
                 if on and plain.exists():
+                    if self._open.get(profile) or self._used_elsewhere(profile):
+                        continue  # Legendary is using it; it is encrypted when that has finished
                     self._seal(profile)
                     changed += 1
                 elif not on and sealed.is_file():

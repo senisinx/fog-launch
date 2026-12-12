@@ -43,6 +43,7 @@ from .store import Cancelled, FogError, data_dir, write_bytes_atomic
 REPOSITORY = "senisinx/Fog-Launch"
 LATEST_RELEASE = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
 GIT_URL = f"https://github.com/{REPOSITORY}.git"
+DOWNLOAD_PREFIX = f"https://github.com/{REPOSITORY}/releases/download/"  # the only place release files come from
 EXE_NAME = "FogLaunch.exe"
 SUMS_NAME = "SHA256SUMS.txt"
 SOURCE_NAME = "FogLaunch-source.zip"
@@ -93,8 +94,20 @@ def _check(cancel: threading.Event | None) -> None:
         raise Cancelled()
 
 
+class _HttpsOnly(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect only to another HTTPS address, never down to plain HTTP."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001 - the library's signature
+        if not newurl.lower().startswith("https://"):
+            raise urllib.error.HTTPError(newurl, code, "redirect to an address without HTTPS", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_opener = urllib.request.build_opener(_HttpsOnly)
+
+
 def _read(request: urllib.request.Request, progress: Progress | None, cancel: threading.Event | None) -> bytes:
-    with urllib.request.urlopen(request, timeout=60) as response:
+    with _opener.open(request, timeout=60) as response:
         try:
             total = int(response.headers.get("Content-Length") or 0)
         except (TypeError, ValueError, AttributeError):
@@ -168,7 +181,9 @@ def parse_release(data: dict) -> Release:
             version=version_tuple(tag),
             notes=str(data.get("body") or "").strip(),
             page=str(data.get("html_url") or ""),
-            assets={str(a["name"]): str(a["browser_download_url"]) for a in data.get("assets") or []},
+            # A file offered from anywhere else is treated as not there, so it is never downloaded.
+            assets={str(a["name"]): str(a["browser_download_url"]) for a in data.get("assets") or []
+                    if str(a["browser_download_url"]).startswith(DOWNLOAD_PREFIX)},
         )
     except (KeyError, TypeError) as error:
         raise FogError("GitHub's answer about the newest version could not be read.") from error

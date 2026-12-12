@@ -105,6 +105,10 @@ class Runner:
         self._started.append(process)
         return process
 
+    def running(self) -> bool:
+        """Whether a Legendary started here has not ended yet (its sign-in is then still readable)."""
+        return any(process.reader.is_alive() for process in list(self._started))  # type: ignore[attr-defined]
+
     def finish(self, timeout: float = 60) -> None:
         """Wait until every Legendary started here has ended and its sign-in is closed again."""
         end = time.monotonic() + timeout
@@ -230,7 +234,4 @@ class Runner:
                     self._wait(seconds, NEXT, entries[index + 1]["profile"], process)
         finally:
             for kind in locked:
-                try:
-                    manager.unlock(manager.ini_path(kind))
-                except OSError:
-                    pass
+                manager.unlock_preset(kind)
