@@ -3,7 +3,8 @@
 Only ordinary window functions of Windows are used, the same ones any window
 manager uses: list the top-level windows, read their class and title, move
 them, and ask them to close. Fog Launch opens no handle to the game's process
-and does not touch its memory or input.
+and does not touch its memory or input. "Always on top" is the same: the
+window manager is asked to keep one window above the others.
 
 Which window belongs to which profile is not something Windows can tell. Fog
 Launch notes the order it launched the profiles in and gives each newly
@@ -38,6 +39,9 @@ class Backend:
 
     def move(self, window: int, x: int, y: int, width: int, height: int) -> None:
         pass
+
+    def keep_on_top(self, window: int) -> None:
+        """Keep the window above all others that are not kept on top themselves."""
 
     def rect(self, window: int) -> tuple[int, int, int, int] | None:
         return None
@@ -97,6 +101,10 @@ class WindowsBackend(Backend):
         self.user32.ShowWindow(window, 9)  # SW_RESTORE, in case it is maximised
         self.user32.SetWindowPos(window, None, x, y, width, height, swp_nozorder | swp_noactivate)
 
+    def keep_on_top(self, window: int) -> None:
+        hwnd_topmost, swp_nosize, swp_nomove, swp_noactivate = -1, 0x0001, 0x0002, 0x0010
+        self.user32.SetWindowPos(window, hwnd_topmost, 0, 0, 0, 0, swp_nosize | swp_nomove | swp_noactivate)
+
     def rect(self, window: int) -> tuple[int, int, int, int] | None:
         box = self.wintypes.RECT()
         if not self.user32.GetWindowRect(window, self.ctypes.byref(box)):
@@ -150,13 +158,15 @@ class _Waiting:
     profile: str
     position: Position | None
     deadline: float
+    on_top: bool = False
 
 
 @dataclass
 class _Placing:
     window: int
-    position: Position
+    position: Position | None
     times: list[float] = field(default_factory=list)
+    on_top: bool = False
 
 
 class Tracker:
@@ -178,13 +188,16 @@ class Tracker:
     def available(self) -> bool:
         return self.backend.available
 
-    def expect(self, profile: str, position: Position | None = None) -> None:
-        """A profile was just launched: its window is the next new one to appear."""
+    def expect(self, profile: str, position: Position | None = None, on_top: bool = False) -> None:
+        """A profile was just launched: its window is the next new one to appear.
+
+        It is moved to `position` and, with `on_top`, kept above the other windows.
+        """
         if not self.available:
             return
         with self._lock:
             self._known.update(self.backend.game_windows())
-            self._waiting.append(_Waiting(profile, position, self.clock() + WAIT_FOR_WINDOW))
+            self._waiting.append(_Waiting(profile, position, self.clock() + WAIT_FOR_WINDOW, on_top))
             if self._thread is None or not self._thread.is_alive():
                 self._thread = threading.Thread(target=self._watch, daemon=True)
                 self._thread.start()
@@ -203,13 +216,17 @@ class Tracker:
                     continue
                 waiting = self._waiting.pop(0)
                 self._owner[waiting.profile] = window
-                if waiting.position:
-                    self._placing.append(_Placing(window, waiting.position, [now + s for s in MOVE_AGAIN_AFTER]))
+                if waiting.position or waiting.on_top:
+                    self._placing.append(_Placing(window, waiting.position, [now + s for s in MOVE_AGAIN_AFTER],
+                                                  waiting.on_top))
             self._waiting = [w for w in self._waiting if w.deadline > now]
             for placing in self._placing:
                 due = [moment for moment in placing.times if moment <= now]
                 if due and self.backend.alive(placing.window):
-                    self.backend.move(placing.window, *placing.position)
+                    if placing.position:
+                        self.backend.move(placing.window, *placing.position)
+                    if placing.on_top:  # after the move, and again each time: the game may drop it while it starts
+                        self.backend.keep_on_top(placing.window)
                 placing.times = [moment for moment in placing.times if moment > now]
             self._placing = [p for p in self._placing if p.times and self.backend.alive(p.window)]
 

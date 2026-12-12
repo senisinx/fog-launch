@@ -11,6 +11,7 @@ from unittest import mock
 
 from fog_launch import cli, ini, windows
 from fog_launch.core import UnknownLegendary, check_position
+from fog_launch.runner import Runner
 from fog_launch.store import Cipher, Config, FogError
 
 from .test_fog_launch import Sandbox
@@ -33,6 +34,9 @@ class FakeWindows(windows.Backend):
 
     def move(self, window, x, y, width, height):
         self.moves.append((window, x, y, width, height))
+
+    def keep_on_top(self, window):
+        self.moves.append((window, "on top"))
 
     def rect(self, window):
         return self.rects.get(window)
@@ -78,6 +82,23 @@ class TrackerTests(unittest.TestCase):
             self.clock.now = 1000.0 + seconds
             self.tracker.step()
         self.assertEqual(len(self.screen.moves), len(windows.MOVE_AGAIN_AFTER))
+        self.assertFalse(self.tracker.busy())
+
+    def test_a_window_can_be_kept_on_top_with_or_without_a_position(self):
+        self.tracker.expect("large", (0, 0, 1920, 1080))
+        self.tracker.expect("small", (1400, 60, 480, 270), on_top=True)
+        self.tracker.expect("loose", None, on_top=True)
+        self.screen.open = [5, 6, 7]
+        self.tracker.step()
+        self.assertEqual(self.screen.moves, [(5, 0, 0, 1920, 1080), (6, 1400, 60, 480, 270), (6, "on top"),
+                                             (7, "on top")])
+        self.screen.moves.clear()
+        for seconds in range(1, 40):
+            self.clock.now = 1000.0 + seconds
+            self.tracker.step()
+        again = len(windows.MOVE_AGAIN_AFTER) - 1
+        self.assertEqual(self.screen.moves.count((7, "on top")), again, "set again while the game starts")
+        self.assertEqual(self.screen.moves.count((5, "on top")), 0)
         self.assertFalse(self.tracker.busy())
 
     def test_a_launch_stops_waiting_after_the_time_limit(self):
@@ -353,6 +374,22 @@ class CommandLineTests(Sandbox):
         launches = [call["profile"] for call in self.calls() if call["args"][0] == "launch"]
         self.assertEqual(launches, ["one", "two"])
         self.assertIn("[two] started", (self.manager.config.dir / "last-run.log").read_text(encoding="utf-8"))
+
+    def test_a_sequence_tells_the_tracker_which_game_stays_on_top(self):
+        self.signed_in("one", "two")
+        self.manager.save_sequence("duo", [
+            {"profile": "one", "position": [0, 0, 1920, 1080]},
+            {"profile": "two", "position": [1400, 60, 480, 270], "on_top": True},
+        ], 1)
+        entries = self.manager.sequences()["duo"]["entries"]
+        self.assertEqual([entry["on_top"] for entry in entries], [False, True])
+        self.manager.save_sequence("odd", [{"profile": "one", "on_top": "yes"}], 1)
+        self.assertIs(self.manager.sequences()["odd"]["entries"][0]["on_top"], False, "only a real yes counts")
+        tracker = mock.Mock(spec=windows.Tracker)
+        runner = Runner(self.manager, lambda *_: None, tracker=tracker)
+        runner.run_sequence("duo")
+        self.assertEqual([call.args for call in tracker.expect.call_args_list],
+                         [("one", (0, 0, 1920, 1080), False), ("two", (1400, 60, 480, 270), True)])
 
     def test_errors_are_shown_and_logged(self):
         shown = []

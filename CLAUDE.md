@@ -39,6 +39,11 @@ Neue oder geänderte englische Texte brauchen ihre deutsche Fassung in `fog_laun
   `unlock_leftovers` beim Start gibt nur diese frei, nie eine vom Nutzer gesperrte Datei.
 - Schliessen (`App.close`): fragt bei laufender Arbeit und ungespeicherten Presets, bricht ab, wartet auf den
   Worker (≤ `CLOSE_WAIT`). Rückfragen zu Unumkehrbarem über `gui.confirm` (Standard „Nein“).
+- Fenster wie Fog Translate: Seitenleiste (`gui.Nav`, `App.show_page`), Kopf mit Status (`App.say`), unten der
+  nächste Schritt (`App.next_step`). `App.tabs` sind die fünf Seiten mit `refresh()`; das Protokoll
+  (`LogPage`) gehört zu `shown_pages`, nicht zu `tabs`. Farben nur über die Konstanten oben in `gui.py`.
+  Keine harten Rahmen: Knöpfe, Felder und Schalter sind runde Flächen aus `gui.picture` (in `apply_style`
+  einmal gezeichnet, an `root.fog_pictures` gehalten); Listen und Gruppen liegen ohne Rahmen auf dem Fenster.
 - Log: Zeilen gebündelt je `drain`, höchstens `LOG_LINES`. Windows-DLLs nur mit `winmode=SYSTEM32_ONLY`,
   PowerShell nur per vollem Pfad (`cli.powershell`).
 - Eine unlesbare `config.json` bleibt als `config.json.broken` erhalten (`Config.unreadable`).

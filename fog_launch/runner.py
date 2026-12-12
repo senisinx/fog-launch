@@ -175,11 +175,11 @@ class Runner:
             if not manager.has_metadata(profile):
                 raise FogError("Dead by Daylight is not in the Epic library of '{name}'.", name=profile)
 
-    def _launch_game(self, profile: str, position: Any = None) -> subprocess.Popen[str]:
+    def _launch_game(self, profile: str, position: Any = None, on_top: bool = False) -> subprocess.Popen[str]:
         process = self._start(self.manager.launch_arguments(), profile)
         self.emit("log", f"[{profile}] started\n")
         if self.tracker is not None:
-            self.tracker.expect(profile, tuple(position) if position else None)
+            self.tracker.expect(profile, tuple(position) if position else None, on_top)
         return process
 
     def launch(self, profile: str, game_dir: str | Path | None = None) -> subprocess.Popen[str]:
@@ -222,7 +222,7 @@ class Runner:
                     locked.add(kind)
                     used_preset = True
                     self.emit("log", f"[{profile}] preset: {preset}\n")
-                process = self._launch_game(profile, entry.get("position"))
+                process = self._launch_game(profile, entry.get("position"), entry.get("on_top") is True)
                 last = index == len(entries) - 1
                 seconds = int(sequence["delay"])
                 if used_preset:

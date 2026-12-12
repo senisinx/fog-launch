@@ -570,6 +570,7 @@ class Manager:
                     "input": entry.get("input") or None,
                     "game_dir": str(entry["game_dir"]) if entry.get("game_dir") else None,
                     "position": check_position(entry.get("position")),
+                    "on_top": entry.get("on_top") is True,
                 }
             )
         self.config.data["sequences"][name] = {"delay": delay, "entries": cleaned}
