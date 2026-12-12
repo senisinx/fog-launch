@@ -52,6 +52,14 @@ GERMAN = {
     "Done: {what}": "Fertig: {what}",
     "Clear log": "Protokoll leeren",
     "Copy log": "Protokoll kopieren",
+    "Log": "Protokoll",
+    "What Legendary and Fog Launch reported. The newest lines are at the bottom.":
+        "Was Legendary und Fog Launch gemeldet haben. Die neuesten Zeilen stehen unten.",
+    "Show me": "Zeig es mir",
+    "Legendary is missing. Download it in the settings.":
+        "Legendary fehlt. Lade es in den Einstellungen herunter.",
+    "No profile is signed in yet. Select one and press \"Sign in…\".":
+        "Noch ist kein Profil angemeldet. Wähle eines und drücke «Anmelden…».",
     "Log copied.": "Protokoll kopiert.",
     "Fog Launch is still working. Stop it and close? Games that are already running stay open.":
         "Fog Launch arbeitet noch. Abbrechen und schliessen? Bereits laufende Spiele bleiben offen.",

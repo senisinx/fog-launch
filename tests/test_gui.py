@@ -15,7 +15,7 @@ from unittest import mock
 
 from fog_launch import ini
 from fog_launch.i18n import set_language
-from fog_launch.store import Cancelled, FileLock
+from fog_launch.store import Cancelled, FileLock, FogError
 
 from .test_fog_launch import Sandbox
 
@@ -149,9 +149,54 @@ class WindowTests(Sandbox):
         self.pump(self.app.events.empty)
         self.assertEqual(self.lines(), ["first", "it failed", "after"])
         self.assertEqual(self.boxes, ["it failed"])
-        self.assertEqual(str(self.app.status_label.cget("style")), "Bad.TLabel")
+        self.assertEqual(str(self.app.status_label.cget("style")), "Bad.Pill.TLabel")
         self.app.say("fine again")
-        self.assertEqual(str(self.app.status_label.cget("style")), "Good.TLabel")
+        self.assertEqual(str(self.app.status_label.cget("style")), "Good.Pill.TLabel")
+        self.assertEqual(str(self.app.status_dot.cget("style")), "Good.Pill.TLabel")
+
+    def test_the_sidebar_shows_one_page_at_a_time(self):
+        app = self.app
+        self.assertEqual([entry.label.cget("text") for entry in app.nav],
+                         ["Profiles", "Launch sequences", "Graphics", "Input", "Settings", "Log"])
+        self.assertEqual((app.page, app.page_title.cget("text")), (0, "Profiles"))
+        app.nav[4].press()
+        self.assertEqual((app.page, app.page_title.cget("text")), (4, "Settings"))
+        self.assertEqual([entry.chosen for entry in app.nav], [False, False, False, False, True, False])
+        self.assertTrue(app.bind("<Control-Key-6>"), "Ctrl+1 … Ctrl+6 choose a page too")
+        app.show_page(5)
+        self.assertIs(app.shown_pages[app.page], app.log_page)
+        self.assertEqual(len(app.tabs), 5, "the log is a page, not one of the tabs that are refreshed")
+
+    def test_the_hint_names_the_next_step_and_leads_there(self):
+        app = self.app
+        self.assertEqual(app.next_step(), ("No profiles yet. Create one, then sign it in to Epic.", 0))
+        self.assertTrue(app.call.winfo_manager())
+        self.manager.create_profile("one")
+        app.refresh()
+        self.assertEqual(app.next_step()[0], 'No profile is signed in yet. Select one and press "Sign in…".')
+        self.runner.sign_in("one")
+        self.manager.config.data["game_dir"] = None
+        app.refresh()
+        self.assertEqual(app.next_step(), ("Choose the Dead by Daylight folder in the settings first.", 4))
+        app.follow_hint()
+        self.assertEqual(app.page, 4)
+        self.manager.set_game_dir(self.game)
+        app.refresh()
+        self.assertIsNone(app.next_step())
+        self.assertFalse(app.call.winfo_manager(), "nothing left to do: the hint is gone")
+        self.manager.config.data["legendary"] = str(self.root / "missing.exe")
+        with mock.patch.object(type(self.manager), "find_legendary", side_effect=FogError("x")):
+            self.assertEqual(app.next_step(), ("Legendary is missing. Download it in the settings.", 4))
+
+    def test_updating_is_not_offered_while_a_job_runs(self):
+        calls = []
+        self.app.update_nav.command = lambda: calls.append(1)
+        self.app.set_busy(True)
+        self.app.update_nav.press()
+        self.assertEqual(calls, [])
+        self.app.set_busy(False)
+        self.app.update_nav.press()
+        self.assertEqual(calls, [1])
 
     def test_the_selected_row_is_the_profile_that_is_used(self):
         self.signed_in("bravo", "delta")

@@ -31,6 +31,11 @@ or double-click `fog_launch.pyw`.
 
 Dead by Daylight has to be installed through the Epic Games Launcher and started once before.
 
+The window is laid out like Fog Translate: the pages (Profiles, Launch sequences, Graphics, Input, Settings)
+are in a sidebar at the left, with the log and **Update Fog Launch…** at its bottom; `Ctrl+1` … `Ctrl+6`
+choose a page too. The status is beside the page's name, and as long as something is missing before a game
+can be launched, a line at the bottom names the next step, with **Show me** leading to its page.
+
 ## Checking the program file
 
 `FogLaunch.exe` is built on GitHub from exactly the tagged source (`.github/workflows/release.yml`), never on
@@ -57,7 +62,7 @@ Graphics and input presets need no import: both programs store them as files nex
 
 ## Shortcuts and the command line
 
-**Desktop shortcut** (on the Profiles and Launch sequences tabs) puts a shortcut on the desktop that launches
+**Desktop shortcut** (on the Profiles and Launch sequences pages) puts a shortcut on the desktop that launches
 a profile or a sequence without opening the window. The same works from the command line:
 
 ```bash
@@ -83,7 +88,7 @@ last run is `last-run.log` in Fog Launch's data folder.
 - **Positions.** When the game window of a profile appears, Fog Launch moves it to its place, and again a few
   times while the game starts. A single entry's numbers can also be typed in its **Edit…** dialog. This works
   best with the display mode *Window* or *Borderless window*.
-- **Running and closing.** The Profiles tab shows which profiles have a game open. **Close game** and
+- **Running and closing.** The Profiles page shows which profiles have a game open. **Close game** and
   **Close all games** ask the window to close, the same as its X button.
 
 Windows cannot tell which window belongs to which account. Fog Launch gives each new game window to the
@@ -126,7 +131,7 @@ acceptable is between you, Epic and Behaviour.
 
 ## Updating
 
-**Settings → Update Fog Launch…** asks GitHub for the newest
+**Update Fog Launch…** in the sidebar asks GitHub for the newest
 [release](https://github.com/senisinx/Fog-Launch/releases), shows its notes and installs it after asking:
 
 - `FogLaunch.exe` is replaced by the release's file once its SHA-256 matches `SHA256SUMS.txt`;
@@ -134,7 +139,7 @@ acceptable is between you, Epic and Behaviour.
 - a copy from a ZIP download gets the release's `FogLaunch-source.zip` once its SHA-256 matches
   `SHA256SUMS.txt`, and only the files inside it are replaced.
 
-Downloads show their progress in the status line, stop when you press **Cancel**, and are tried again twice
+Downloads show their progress in the status beside the page's name, stop when you press **Cancel**, and are tried again twice
 after a dropped connection. Files are only taken from the releases of this repository, and a download is never redirected to an address
 without HTTPS. Work on `main` that is not released yet is never installed. Profiles, settings and a `legendary.exe` next to
 the program are not touched. Nothing is checked or downloaded in the background.

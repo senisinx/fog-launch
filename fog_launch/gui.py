@@ -32,15 +32,24 @@ from .windows import Tracker
 if TYPE_CHECKING:
     from . import update as update_module
 
-GROUND = "#11171a"
-PANEL = "#182125"
-LINE = "#2b383d"
-MIST = "#c9d6d6"
-HAZE = "#8a9c9f"
-EMBER = "#e39a55"
-EMBER_INK = "#1a1109"
+# The colours the Fog tools share (the dark design of Fog Translate).
+GROUND = "#11171a"     # the window
+SIDE = "#0c1113"       # the sidebar and the log
+PANEL = "#182125"      # fields, lists, buttons
+SUBTLE = "#1e292e"     # the status pill
+HOVER = "#243136"      # the chosen page in the sidebar, a button under the mouse
+HAIR = "#222e33"       # hairlines between the parts of the window
+LINE = "#34444a"       # the outline of buttons and fields
+MIST = "#dfe8e8"       # text
+HAZE = "#93a5a8"       # quiet text
+EMBER = "#eaa25d"      # the accent
+EMBER_INK = "#1a1006"  # text on the accent
+SOFT = "#33281d"       # the selected row of a list
 OK = "#86c79a"
-BAD = "#e8927f"
+BAD = "#ef7d70"
+CALL = "#261f18"       # the hint for the next step, and its outline
+CALL_LINE = "#5a4128"
+SIDE_WIDTH = 228
 LOG_LINES = 2000        # the log keeps this many lines; older ones are dropped
 EVENTS_PER_LOOK = 4000  # what one look at the worker's messages handles before the window gets its turn
 CLOSE_WAIT = 20         # seconds a closed window stays to stop its work and encrypt the sign-ins again
@@ -110,8 +119,8 @@ def apply_style(root: tk.Misc) -> None:
     root.option_add("*Font", font)
     root.option_add("*TCombobox*Listbox.background", PANEL)
     root.option_add("*TCombobox*Listbox.foreground", MIST)
-    root.option_add("*TCombobox*Listbox.selectBackground", EMBER)
-    root.option_add("*TCombobox*Listbox.selectForeground", EMBER_INK)
+    root.option_add("*TCombobox*Listbox.selectBackground", HOVER)
+    root.option_add("*TCombobox*Listbox.selectForeground", MIST)
     style.configure(".", background=GROUND, foreground=MIST, bordercolor=LINE, font=font,
                     lightcolor=LINE, darkcolor=LINE, troughcolor=PANEL, focuscolor=EMBER)
     style.configure("TFrame", background=GROUND)
@@ -120,9 +129,15 @@ def apply_style(root: tk.Misc) -> None:
     style.configure("Good.TLabel", foreground=OK)
     style.configure("Bad.TLabel", foreground=BAD)
     style.configure("Title.TLabel", font=(family, 15, "bold"))
-    style.configure("TButton", background=PANEL, foreground=MIST, padding=(10, 5), borderwidth=1, width=0)
-    style.map("TButton", background=[("disabled", GROUND), ("active", LINE)],
-              foreground=[("disabled", LINE)])
+    style.configure("Page.TLabel", font=(family, 11, "bold"))
+    style.configure("Pill.TFrame", background=SUBTLE)
+    for name, colour in (("Idle", HAZE), ("Busy", EMBER), ("Good", OK), ("Bad", BAD)):
+        style.configure(f"{name}.Pill.TLabel", background=SUBTLE, foreground=MIST if name == "Idle" else colour)
+    style.configure("Call.TFrame", background=CALL)
+    style.configure("Call.TLabel", background=CALL, foreground=MIST, font=(family, 10, "bold"))
+    style.configure("TButton", background=PANEL, foreground=MIST, padding=(12, 5), borderwidth=1, width=0)
+    style.map("TButton", background=[("disabled", SUBTLE), ("pressed", HOVER), ("active", SUBTLE)],
+              foreground=[("disabled", HAZE)], bordercolor=[("focus", EMBER)])
     style.configure("Accent.TButton", background=EMBER, foreground=EMBER_INK, font=(family, 10, "bold"))
     style.map("Accent.TButton", background=[("disabled", GROUND), ("active", "#f0b377")],
               foreground=[("disabled", LINE)])
@@ -143,7 +158,7 @@ def apply_style(root: tk.Misc) -> None:
     style.map("TNotebook.Tab", background=[("selected", PANEL)], foreground=[("selected", EMBER)])
     style.configure("Treeview", background=PANEL, fieldbackground=PANEL, foreground=MIST,
                     rowheight=26, borderwidth=0)
-    style.map("Treeview", background=[("selected", EMBER)], foreground=[("selected", EMBER_INK)])
+    style.map("Treeview", background=[("selected", SOFT)], foreground=[("selected", MIST)])
     style.configure("Treeview.Heading", background=GROUND, foreground=HAZE, relief="flat")
     style.map("Treeview.Heading", background=[("active", GROUND)])
     style.configure("TLabelframe", background=GROUND, bordercolor=LINE)
@@ -481,6 +496,78 @@ class TakeOver(Dialog):
         return (self.folder.get(), None)
 
 
+ICONS: dict[str, tuple[tuple[str, tuple[float, ...]], ...]] = {
+    # line drawings on a 16 px grid: ("line" | "oval" | "arc" | "box", coordinates)
+    "Profiles": (("oval", (5, 2, 11, 8)), ("arc", (2, 10, 14, 22))),
+    "Launch sequences": (("line", (6, 4, 14, 4)), ("line", (6, 8, 14, 8)), ("line", (6, 12, 14, 12)),
+                         ("line", (2, 4, 3, 4)), ("line", (2, 8, 3, 8)), ("line", (2, 12, 3, 12))),
+    "Graphics": (("box", (2, 3, 14, 11)), ("line", (8, 11, 8, 14)), ("line", (5, 14, 11, 14))),
+    "Input": (("oval", (2, 5, 8, 11)), ("line", (8, 8, 14, 8, 14, 11)), ("line", (11, 8, 11, 10))),
+    "Settings": (("line", (2, 5, 14, 5)), ("oval", (8, 3, 12, 7)), ("line", (2, 11, 14, 11)), ("oval", (4, 9, 8, 13))),
+    "Log": (("box", (3, 2, 13, 14)), ("line", (6, 6, 10, 6)), ("line", (6, 10, 10, 10))),
+    "Update Fog Launch…": (("line", (8, 2, 8, 10)), ("line", (5, 7, 8, 10, 11, 7)), ("line", (3, 13, 13, 13))),
+}
+
+
+class Nav(tk.Frame):
+    """An entry of the sidebar: a small drawing and a text. Chosen by click, Return or the space bar."""
+
+    def __init__(self, parent: tk.Misc, text: str, icon: str, command: Callable[[], None]):
+        super().__init__(parent, background=SIDE, highlightthickness=1, highlightbackground=SIDE,
+                         highlightcolor=EMBER, takefocus=True, cursor="hand2")
+        self.command = command
+        self.icon = icon
+        self.chosen = False
+        self.enabled = True
+        self.inside = False
+        self.picture = tk.Canvas(self, width=16, height=16, background=SIDE, highlightthickness=0)
+        self.picture.pack(side="left", padx=(8, 8), pady=6)
+        self.label = tk.Label(self, text=text, background=SIDE, foreground=HAZE, anchor="w")
+        self.label.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        for widget in (self, self.picture, self.label):
+            widget.bind("<Button-1>", lambda _event: self.press())
+            widget.bind("<Enter>", lambda _event: self.hover(True))
+            widget.bind("<Leave>", lambda _event: self.hover(False))
+        self.bind("<Return>", lambda _event: self.press())
+        self.bind("<space>", lambda _event: self.press())
+        self.paint()
+
+    def press(self) -> None:
+        if self.enabled:
+            self.command()
+
+    def hover(self, inside: bool) -> None:
+        self.inside = inside
+        self.paint()
+
+    def choose(self, chosen: bool) -> None:
+        self.chosen = chosen
+        self.paint()
+
+    def enable(self, enabled: bool) -> None:
+        self.enabled = enabled
+        self.configure(cursor="hand2" if enabled else "arrow")
+        self.paint()
+
+    def paint(self) -> None:
+        lit = self.chosen or (self.inside and self.enabled)
+        back = HOVER if lit else SIDE
+        ink = MIST if lit else HAZE if self.enabled else LINE
+        self.configure(background=back, highlightbackground=back)
+        self.label.configure(background=back, foreground=ink)
+        self.picture.configure(background=back)
+        self.picture.delete("all")
+        for shape, at in ICONS.get(self.icon, ()):
+            if shape == "line":
+                self.picture.create_line(*at, fill=ink, width=1.6, capstyle="round", joinstyle="round")
+            elif shape == "oval":
+                self.picture.create_oval(*at, outline=ink, width=1.6)
+            elif shape == "arc":
+                self.picture.create_arc(*at, start=0, extent=180, outline=ink, width=1.6, style="arc")
+            else:
+                self.picture.create_rectangle(*at, outline=ink, width=1.6)
+
+
 def table(parent: tk.Misc, columns: list[tuple[str, str, int]], height: int = 8) -> ttk.Treeview:
     """A list with headings. `columns` holds (id, heading, width)."""
     frame = ttk.Frame(parent)
@@ -505,7 +592,7 @@ class Tab(ttk.Frame):
     title = ""
 
     def __init__(self, app: "App"):
-        super().__init__(app.notebook, padding=14)
+        super().__init__(app.pages, padding=(28, 20, 20, 14))
         self.app = app
         self.manager = app.manager
         self.actions: list[ttk.Button] = []  # disabled while Legendary is working
@@ -536,6 +623,7 @@ class ProfilesTab(Tab):
         self.tree.frame.pack(fill="both", expand=True)
         self.tree.tag_configure("off", foreground=HAZE)
         self.shown: list[str] = []  # the profiles in the list, in its order
+        self.signed_in = 0
         self.tree.bind("<Double-1>", lambda _event: self.app.guard(self.launch)())
         self.tree.bind("<Return>", lambda _event: self.app.guard(self.launch)())
         self.tree.bind("<Delete>", lambda _event: self.app.guard(self.delete)())
@@ -583,12 +671,8 @@ class ProfilesTab(Tab):
             position = profiles.index(wanted) if wanted else min(index or 0, len(children) - 1)
             self.tree.selection_set(children[position])
             self.tree.focus(children[position])
-        if not self.manager.library:
-            self.hint.configure(text=t("Start in the settings: choose a profile folder, or take over Better Together."))
-        elif not profiles:
-            self.hint.configure(text=t("No profiles yet. Create one, then sign it in to Epic."))
-        else:
-            self.hint.configure(text=t("Double-click a profile to launch it. Each profile keeps its own Epic sign-in."))
+        self.signed_in = sum(1 for item in children if not self.tree.item(item, "tags"))
+        self.hint.configure(text=t("Double-click a profile to launch it. Each profile keeps its own Epic sign-in."))
         self.show_running()
 
     def show_running(self) -> None:
@@ -1186,9 +1270,6 @@ class SettingsTab(Tab):
         self.button(bar, t("Take over from Better Together…"), self.app.take_over, action=True).pack(side="left")
         self.button(bar, t("Open Fog Launch's data folder"), lambda: open_folder(self.manager.config.dir)).pack(
             side="left", padx=(6, 0))
-        self.button(bar, t("Update Fog Launch…"), self.app.update_program, action=True).pack(side="left", padx=(6, 0))
-        ttk.Label(bar, style="Hint.TLabel", text=t("Version {version}", version=__version__)).pack(
-            side="left", padx=(12, 0))
         ttk.Label(
             self, style="Hint.TLabel", wraplength=800, justify="left",
             text=t(
@@ -1278,6 +1359,29 @@ class SettingsTab(Tab):
         self.app.say(t("The language changes the next time Fog Launch starts."))
 
 
+class LogPage(Tab):
+    """What Legendary and Fog Launch wrote, newest at the bottom."""
+
+    title = "Log"
+
+    def __init__(self, app: "App"):
+        super().__init__(app)
+        bar = ttk.Frame(self)
+        bar.pack(fill="x", pady=(0, 10))
+        ttk.Label(bar, style="Hint.TLabel",
+                  text=t("What Legendary and Fog Launch reported. The newest lines are at the bottom.")).pack(side="left")
+        ttk.Button(bar, text=t("Clear log"), command=app.clear_log).pack(side="right")
+        ttk.Button(bar, text=t("Copy log"), command=app.copy_log).pack(side="right", padx=(0, 6))
+        frame = tk.Frame(self, background=SIDE, highlightthickness=1, highlightbackground=HAIR)
+        frame.pack(fill="both", expand=True)
+        self.text = tk.Text(frame, background=SIDE, foreground=HAZE, insertbackground=MIST, borderwidth=0,
+                            highlightthickness=0, padx=12, pady=10, state="disabled", wrap="word")
+        scroll = ttk.Scrollbar(frame, orient="vertical", command=self.text.yview)
+        self.text.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        self.text.pack(side="left", fill="both", expand=True)
+
+
 class App(tk.Tk):
     def __init__(self, manager: Manager):
         super().__init__()
@@ -1285,8 +1389,8 @@ class App(tk.Tk):
         set_language(manager.config.get("language") or "auto")
         self.title(f"{APP_NAME} {__version__}")
         self.configure(background=GROUND)
-        self.geometry("980x720")
-        self.minsize(900, 640)
+        self.geometry("1100x720")
+        self.minsize(960, 620)
         apply_style(self)
         self.set_icon()
         self.events: queue.Queue[tuple[str, Any]] = queue.Queue()
@@ -1302,29 +1406,68 @@ class App(tk.Tk):
         except (FogError, OSError):
             pass
 
-        log = ttk.Frame(self)
-        log.pack(side="bottom", fill="x", padx=10, pady=(0, 10))
-        self.log = tk.Text(log, height=7, background="#0c1113", foreground=HAZE, insertbackground=MIST,
-                           borderwidth=0, highlightthickness=0, padx=10, pady=8, state="disabled", wrap="word")
-        bar = ttk.Scrollbar(log, orient="vertical", command=self.log.yview)
-        self.log.configure(yscrollcommand=bar.set)
-        bar.pack(side="right", fill="y")
-        self.log.pack(side="left", fill="x", expand=True)
-        bottom = ttk.Frame(self, padding=(10, 8, 10, 8))
-        bottom.pack(side="bottom", fill="x")
-        self.status = tk.StringVar(value=t("Ready"))
-        self.status_label = ttk.Label(bottom, textvariable=self.status, style="Good.TLabel")
-        self.status_label.pack(side="left")
-        self.cancel_button = ttk.Button(bottom, text=t("Cancel"), command=self.cancel, state="disabled")
-        self.cancel_button.pack(side="right")
-        ttk.Button(bottom, text=t("Clear log"), command=self.clear_log).pack(side="right", padx=(0, 6))
-        ttk.Button(bottom, text=t("Copy log"), command=self.copy_log).pack(side="right", padx=(0, 6))
+        # Laid out like Fog Translate: the pages in a sidebar, beside it the head with the page's name and the
+        # status, the page itself, and at the bottom the one thing to do next.
+        side = tk.Frame(self, background=SIDE, width=SIDE_WIDTH)
+        side.pack(side="left", fill="y")
+        side.pack_propagate(False)
+        tk.Frame(self, background=HAIR, width=1).pack(side="left", fill="y")
+        main = ttk.Frame(self)
+        main.pack(side="left", fill="both", expand=True)
 
-        self.notebook = ttk.Notebook(self)
-        self.notebook.pack(fill="both", expand=True, padx=10, pady=(10, 0))
+        head = ttk.Frame(main, padding=(28, 11, 20, 11))
+        head.pack(fill="x")
+        self.page_title = ttk.Label(head, style="Page.TLabel")
+        self.page_title.pack(side="left")
+        pill = ttk.Frame(head, style="Pill.TFrame", padding=(9, 2, 10, 2))
+        pill.pack(side="left", padx=(12, 0))
+        self.status_dot = ttk.Label(pill, text="●", style="Idle.Pill.TLabel", font=("TkDefaultFont", 7))
+        self.status_dot.pack(side="left", padx=(0, 6))
+        self.status = tk.StringVar(value=t("Ready"))
+        self.status_label = ttk.Label(pill, textvariable=self.status, style="Idle.Pill.TLabel")
+        self.status_label.pack(side="left")
+        self.cancel_button = ttk.Button(head, text=t("Cancel"), command=self.cancel, state="disabled")
+        self.cancel_button.pack(side="right")
+        tk.Frame(main, background=HAIR, height=1).pack(fill="x")
+
+        self.call = tk.Frame(main, background=CALL, highlightthickness=1, highlightbackground=CALL_LINE)
+        self.call_text = ttk.Label(self.call, style="Call.TLabel", wraplength=560, justify="left")
+        self.call_text.pack(side="left", padx=14, pady=10)
+        self.call_button = ttk.Button(self.call, text=t("Show me"), command=self.follow_hint)
+        self.call_button.pack(side="right", padx=14, pady=8)
+        self.call_page = 0
+
+        self.pages = ttk.Frame(main)
+        self.pages.pack(fill="both", expand=True)
+        self.pages.rowconfigure(0, weight=1)
+        self.pages.columnconfigure(0, weight=1)
         self.tabs: list[Tab] = [cls(self) for cls in (ProfilesTab, SequencesTab, GraphicsTab, InputTab, SettingsTab)]
-        for tab in self.tabs:
-            self.notebook.add(tab, text=t(tab.title))
+        self.log_page = LogPage(self)
+        self.log = self.log_page.text
+        self.shown_pages: list[Tab] = [*self.tabs, self.log_page]
+        for page in self.shown_pages:
+            page.grid(row=0, column=0, sticky="nsew")
+
+        brand = tk.Frame(side, background=SIDE)
+        brand.pack(fill="x", padx=18, pady=(14, 14))
+        if getattr(self, "logo_small", None) is not None:
+            tk.Label(brand, image=self.logo_small, background=SIDE).pack(side="left", padx=(0, 9))
+        tk.Label(brand, text=APP_NAME, background=SIDE, foreground=MIST,
+                 font=("Segoe UI" if os.name == "nt" else "TkDefaultFont", 11, "bold")).pack(side="left")
+        self.nav: list[Nav] = []
+        for index, page in enumerate(self.shown_pages):
+            entry = Nav(side, t(page.title), page.title, lambda index=index: self.show_page(index))
+            self.nav.append(entry)
+            if page is not self.log_page:
+                entry.pack(fill="x", padx=10, pady=1)
+            self.bind(f"<Control-Key-{index + 1}>", lambda _event, index=index: self.show_page(index))
+        tk.Label(side, text=t("Version {version}", version=__version__), background=SIDE, foreground=HAZE,
+                 anchor="w").pack(side="bottom", fill="x", padx=19, pady=(6, 14))
+        self.update_nav = Nav(side, t("Update Fog Launch…"), "Update Fog Launch…", self.guard(self.update_program))
+        self.update_nav.pack(side="bottom", fill="x", padx=10, pady=1)
+        self.nav[-1].pack(side="bottom", fill="x", padx=10, pady=1)
+        self.page = 0
+        self.show_page(0)
 
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.refresh()
@@ -1368,10 +1511,54 @@ class App(tk.Tk):
     def refresh(self) -> None:
         for tab in self.tabs:
             tab.refresh()
+        self.show_hint()
 
-    def say(self, text: str, bad: bool = False) -> None:
+    def show_page(self, index: int) -> None:
+        """Bring a page to the front and mark it in the sidebar."""
+        self.page = index
+        page = self.shown_pages[index]
+        page.tkraise()
+        self.page_title.configure(text=t(page.title))
+        for number, entry in enumerate(self.nav):
+            entry.choose(number == index)
+
+    def next_step(self) -> tuple[str, int] | None:
+        """What still has to be done before a game can be launched, and the page it is done on."""
+        manager, settings = self.manager, len(self.tabs) - 1
+        try:
+            manager.find_legendary()
+        except FogError:
+            return t("Legendary is missing. Download it in the settings."), settings
+        if not manager.library:
+            return t("Start in the settings: choose a profile folder, or take over Better Together."), settings
+        if not self.tabs[0].shown:  # type: ignore[attr-defined]
+            return t("No profiles yet. Create one, then sign it in to Epic."), 0
+        if not self.tabs[0].signed_in:  # type: ignore[attr-defined]
+            return t("No profile is signed in yet. Select one and press \"Sign in…\"."), 0
+        if not manager.game_dir:
+            return t("Choose the Dead by Daylight folder in the settings first."), settings
+        return None
+
+    def show_hint(self) -> None:
+        """The one thing to do next, at the bottom of the window; gone once a game can be launched."""
+        step = self.next_step()
+        if step is None:
+            self.call.pack_forget()
+            return
+        self.call_text.configure(text=step[0])
+        self.call_page = step[1]
+        if not self.call.winfo_manager():
+            self.call.pack(side="bottom", fill="x", padx=(28, 20), pady=(6, 18), before=self.pages)
+
+    def follow_hint(self) -> None:
+        self.show_page(self.call_page)
+
+    def say(self, text: str, bad: bool = False, look: str = "") -> None:
+        """Set the status beside the page's name. `look`: "Idle", "Busy", "Good" or "Bad"."""
+        look = "Bad" if bad else look or "Good"
         self.status.set(text)
-        self.status_label.configure(style="Bad.TLabel" if bad else "Good.TLabel")
+        for label in (self.status_dot, self.status_label):
+            label.configure(style=f"{look}.Pill.TLabel")
 
     def write_log(self, text: str) -> None:
         """Add to the log. It keeps the newest LOG_LINES lines and stays where the user scrolled to."""
@@ -1421,7 +1608,7 @@ class App(tk.Tk):
         self.runner = runner
         self.runners = [old for old in self.runners if old.running()] + [runner]
         self.set_busy(True)
-        self.say(label)
+        self.say(label, look="Busy")
 
         def run() -> None:
             try:
@@ -1459,6 +1646,7 @@ class App(tk.Tk):
         for tab in self.tabs:
             for button in tab.actions:
                 button.configure(state="disabled" if busy else "normal")
+        self.update_nav.enable(not busy)
 
     def cancel(self) -> None:
         if self.runner:
@@ -1479,7 +1667,7 @@ class App(tk.Tk):
                 if kind == "log":
                     lines.append(text)
                 elif kind == "status":
-                    self.say(text)
+                    self.say(text, look="Busy")
                 elif kind == "then":
                     flush()
                     if not self.closing:
@@ -1508,7 +1696,7 @@ class App(tk.Tk):
             return
         notes = import_better_together(self.manager, choice[0], choice[1])
         self.refresh()
-        self.notebook.select(0)
+        self.show_page(0)
         text = t("Taken over: {count} profiles.", count=len(self.manager.profiles()))
         if notes:
             text += "\n\n" + "\n".join(say(note) for note in notes)
@@ -1621,7 +1809,7 @@ class App(tk.Tk):
             if messagebox.askyesno(APP_NAME, question, parent=self):
                 self.guard(self.take_over)()
                 return
-        self.notebook.select(len(self.tabs) - 1)
+        self.show_page(len(self.tabs) - 1)
 
     def unsaved(self) -> list[str]:
         """The titles of the preset tabs that hold edits which are not saved."""
