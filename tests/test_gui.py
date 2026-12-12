@@ -203,6 +203,23 @@ class WindowTests(Sandbox):
         with mock.patch.object(type(self.manager), "find_legendary", side_effect=FogError("x")):
             self.assertEqual(app.next_step(), ("Legendary is missing. Download it in the settings.", 4))
 
+    def test_an_entry_of_a_sequence_can_be_kept_on_top(self):
+        self.manager.create_profile("one")
+        with mock.patch.object(gui.Dialog, "wait_window"):
+            dialog = gui.SequenceEntry(self.app, self.manager, self.app.tracker,
+                                       {"profile": "one", "position": [10, 20, 480, 270], "on_top": True})
+            self.assertTrue(dialog.on_top.get())
+            self.assertEqual(dialog.collect()["on_top"], True)
+            dialog.on_top.set(False)
+            self.assertEqual(dialog.collect()["on_top"], False)
+            dialog.destroy()
+        self.manager.save_sequence("pip", [{"profile": "one", "position": [10, 20, 480, 270], "on_top": True}], 0)
+        self.app.refresh()
+        tab = self.app.tabs[1]
+        tab.names.selection_set(0)
+        tab.show_entries()
+        self.assertEqual(tab.tree.item(tab.tree.get_children()[0], "values")[-1], "10,20  480×270 · on top")
+
     def test_updating_is_not_offered_while_a_job_runs(self):
         calls = []
         self.app.update_nav.command = lambda: calls.append(1)

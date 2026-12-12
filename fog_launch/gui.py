@@ -460,6 +460,7 @@ class SequenceEntry(Dialog):
         self.graphics = tk.StringVar(value=entry.get("graphics") or self.current)
         self.input = tk.StringVar(value=entry.get("input") or self.current)
         self.game_dir = tk.StringVar(value=entry.get("game_dir") or "")
+        self.on_top = tk.BooleanVar(value=entry.get("on_top") is True)
         rows = (
             (t("Profile"), self.profile, manager.profiles()),
             (t("Graphics preset"), self.graphics, [self.current, *manager.presets("graphics")]),
@@ -494,6 +495,13 @@ class SequenceEntry(Dialog):
             text=t("Empty: the game decides. Works best with the display mode \"Window\" or "
                    "\"Borderless window\" in the graphics preset."),
         ).grid(row=7, column=1, columnspan=2, sticky="w", pady=(4, 0))
+        ttk.Checkbutton(self.body, text=t("Always on top"), variable=self.on_top).grid(
+            row=8, column=1, columnspan=2, sticky="w", pady=(12, 0))
+        ttk.Label(
+            self.body, style="Hint.TLabel", wraplength=420, justify="left",
+            text=t("Keeps this game above the other windows, for a small game over a large one. Give it a "
+                   "position and the display mode \"Window\"; the large game must not be \"Fullscreen\"."),
+        ).grid(row=9, column=1, columnspan=2, sticky="w", pady=(4, 0))
 
     def _from_window(self) -> None:
         if not self.tracker.available:
@@ -534,6 +542,7 @@ class SequenceEntry(Dialog):
             "input": None if self.input.get() == self.current else self.input.get(),
             "game_dir": game_dir or None,
             "position": position,
+            "on_top": self.on_top.get(),
         }
 
 
@@ -1025,7 +1034,8 @@ class SequencesTab(Tab):
             self.tree.insert("", "end", values=(
                 number, entry["profile"], entry.get("graphics") or "–", entry.get("input") or "–",
                 Path(entry["game_dir"]).name if entry.get("game_dir") else "–",
-                "{},{}  {}×{}".format(*entry["position"]) if entry.get("position") else "–",
+                ("{},{}  {}×{}".format(*entry["position"]) if entry.get("position") else "–")
+                + (" · " + t("on top") if entry.get("on_top") is True else ""),
             ))
         children = self.tree.get_children()
         if children and select is not None:

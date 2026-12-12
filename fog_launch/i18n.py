@@ -263,6 +263,12 @@ GERMAN = {
     "Game windows can only be found and arranged on Windows.":
         "Spielfenster lassen sich nur unter Windows finden und anordnen.",
     "Window position": "Fensterposition",
+    "Always on top": "Immer im Vordergrund",
+    "on top": "im Vordergrund",
+    'Keeps this game above the other windows, for a small game over a large one. Give it a position and the '
+    'display mode "Window"; the large game must not be "Fullscreen".':
+        "Hält dieses Spiel über den anderen Fenstern, für ein kleines Spiel über einem grossen. Gib ihm eine "
+        "Position und den Anzeigemodus «Fenster»; das grosse Spiel darf nicht «Vollbild» sein.",
     "Take from the running window": "Vom laufenden Fenster übernehmen",
     "Clear": "Leeren",
     'Empty: the game decides. Works best with the display mode "Window" or "Borderless window" in the '

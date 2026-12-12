@@ -88,6 +88,10 @@ last run is `last-run.log` in Fog Launch's data folder.
 - **Positions.** When the game window of a profile appears, Fog Launch moves it to its place, and again a few
   times while the game starts. A single entry's numbers can also be typed in its **Edit…** dialog. This works
   best with the display mode *Window* or *Borderless window*.
+- **A small game over a large one.** **Always on top** in an entry's **Edit…** dialog keeps that game above
+  the other windows. Give the large game the display mode *Borderless window* and the small one *Window*
+  with a position. Windows is only asked to keep the window in front; the game itself is not touched.
+  Keyboard and mouse go to the game you clicked last.
 - **Running and closing.** The Profiles page shows which profiles have a game open. **Close game** and
   **Close all games** ask the window to close, the same as its X button.
 
