@@ -24,11 +24,24 @@ Neue oder geänderte englische Texte brauchen ihre deutsche Fassung in `fog_laun
 - **Updates nur aus Releases, immer geprüft:** die exe gegen `SHA256SUMS.txt`, ZIP-Kopien über
   `FogLaunch-source.zip` gegen dieselbe Datei, git-Kopien per Fast-Forward auf das Release-Tag. Fehlt eine
   Datei oder Prüfsumme, wird abgelehnt, nicht ohne Prüfung installiert. Legendary nur mit fester SHA-256.
+- Release-Dateien nur von `update.DOWNLOAD_PREFIX` (`parse_release` verwirft alles andere), Weiterleitungen nur auf
+  HTTPS (`update._HttpsOnly`). `update` wird erst bei Bedarf geladen (`gui.updates()`), nicht zum Öffnen des Fensters.
 - Downloads: in Stücken (`update.fetch`), mit Grenze `MAX_DOWNLOAD`, Abbruch über `runner.cancel`, zwei
   Wiederholungen nur bei Verbindungs- und Serverfehlern.
 - Lange Arbeit (Legendary, Downloads, PowerShell) läuft über `App.work()`, nie im Fenster-Thread.
 - Ungespeicherte Änderungen in den Preset-Tabs überleben `refresh()` (`PresetTab.dirty`).
 - Dateien atomar schreiben (`store.write_bytes_atomic`); Pfade aus ZIPs gegen Traversal prüfen.
+- **Mehrere Prozesse** (Fenster + Verknüpfungen) sind normal: eine Anmeldung ver-/entschlüsselt nur
+  `Manager.open_signin`/`close_signin`/`seal_leftovers` unter `_gate`, und nur der letzte Nutzer verschlüsselt
+  (`fogopen.*.lock` je Prozess, `store.FileLock` – das System gibt sie beim Prozessende frei). Die Einstellungen
+  schreibt nur das Fenster (eines: `window.lock`); Läufe ohne Fenster speichern `config.json` nie.
+- Schreibgeschützt gesetzte Spiel-INIs stehen in `locked.json` (`apply_preset(lock=True)` ↔ `unlock_preset`);
+  `unlock_leftovers` beim Start gibt nur diese frei, nie eine vom Nutzer gesperrte Datei.
+- Schliessen (`App.close`): fragt bei laufender Arbeit und ungespeicherten Presets, bricht ab, wartet auf den
+  Worker (≤ `CLOSE_WAIT`). Rückfragen zu Unumkehrbarem über `gui.confirm` (Standard „Nein“).
+- Log: Zeilen gebündelt je `drain`, höchstens `LOG_LINES`. Windows-DLLs nur mit `winmode=SYSTEM32_ONLY`,
+  PowerShell nur per vollem Pfad (`cli.powershell`).
+- Eine unlesbare `config.json` bleibt als `config.json.broken` erhalten (`Config.unreadable`).
 - Release: `__version__` in `fog_launch/__init__.py` erhöhen, README anpassen; das Release veröffentlicht nur der
   Nutzer (Ablauf in `README.md`). Actions per Commit-SHA gepinnt (Tag als Kommentar).
 

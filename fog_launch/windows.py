@@ -18,6 +18,8 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from .store import SYSTEM32_ONLY
+
 GAME_CLASS = "UnrealWindow"
 WAIT_FOR_WINDOW = 240  # seconds a launch waits for its window
 MOVE_AGAIN_AFTER = (0, 5, 15, 30)  # seconds after the window appeared; the game may resize itself
@@ -57,7 +59,7 @@ class WindowsBackend(Backend):
 
         self.ctypes = ctypes
         self.wintypes = wintypes
-        self.user32 = ctypes.WinDLL("user32", use_last_error=True)
+        self.user32 = ctypes.WinDLL("user32", use_last_error=True, winmode=SYSTEM32_ONLY)
         self.enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
         self.user32.EnumWindows.argtypes = [self.enum_proc, wintypes.LPARAM]
         for name in ("IsWindowVisible", "IsWindow"):

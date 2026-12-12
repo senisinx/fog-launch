@@ -7,14 +7,14 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
-import webbrowser
 from collections.abc import Callable
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from . import __version__, cli, ini, update
+from . import __version__, cli, ini
 from .core import (
     LOGIN_URL,
     Manager,
@@ -26,8 +26,11 @@ from .core import (
 )
 from .i18n import set_language, t
 from .runner import Cancelled, Runner
-from .store import APP_NAME, FogError
+from .store import APP_NAME, SYSTEM32_ONLY, FileLock, FogError
 from .windows import Tracker
+
+if TYPE_CHECKING:
+    from . import update as update_module
 
 GROUND = "#11171a"
 PANEL = "#182125"
@@ -37,6 +40,10 @@ HAZE = "#8a9c9f"
 EMBER = "#e39a55"
 EMBER_INK = "#1a1109"
 OK = "#86c79a"
+BAD = "#e8927f"
+LOG_LINES = 2000        # the log keeps this many lines; older ones are dropped
+EVENTS_PER_LOOK = 4000  # what one look at the worker's messages handles before the window gets its turn
+CLOSE_WAIT = 20         # seconds a closed window stays to stop its work and encrypt the sign-ins again
 ASSETS = Path(__file__).resolve().parent / "assets"
 
 KEYS = (
@@ -62,6 +69,25 @@ QUALITY_LABELS = {
     "sg.LandscapeQuality": "Landscape",
     "sg.AnimationQuality": "Animation",
 }
+
+
+def updates() -> "update_module":
+    """The module that goes online. Loaded when first needed, not to open the window."""
+    from . import update
+
+    return update
+
+
+def open_page(url: str) -> None:
+    import webbrowser
+
+    webbrowser.open(url)
+
+
+def confirm(question: str, parent: tk.Misc, warn: bool = False) -> bool:
+    """A yes/no question whose default is No: for what cannot be undone."""
+    return bool(messagebox.askyesno(APP_NAME, question, parent=parent, default=messagebox.NO,
+                                    icon="warning" if warn else "question"))
 
 
 def say(error: FogError) -> str:
@@ -92,6 +118,7 @@ def apply_style(root: tk.Misc) -> None:
     style.configure("TLabel", background=GROUND, foreground=MIST)
     style.configure("Hint.TLabel", foreground=HAZE)
     style.configure("Good.TLabel", foreground=OK)
+    style.configure("Bad.TLabel", foreground=BAD)
     style.configure("Title.TLabel", font=(family, 15, "bold"))
     style.configure("TButton", background=PANEL, foreground=MIST, padding=(10, 5), borderwidth=1, width=0)
     style.map("TButton", background=[("disabled", GROUND), ("active", LINE)],
@@ -213,7 +240,7 @@ class SignIn(Dialog):
                 "if the browser is signed in to a different Epic account."
             ),
         ).pack(anchor="w", pady=(4, 8))
-        ttk.Button(self.body, text=t("Open Epic's page in the browser"), command=lambda: webbrowser.open(LOGIN_URL)).pack(
+        ttk.Button(self.body, text=t("Open Epic's page in the browser"), command=lambda: open_page(LOGIN_URL)).pack(
             anchor="w"
         )
         self.code = tk.StringVar()
@@ -507,7 +534,11 @@ class ProfilesTab(Tab):
             height=9,
         )
         self.tree.frame.pack(fill="both", expand=True)
+        self.tree.tag_configure("off", foreground=HAZE)
+        self.shown: list[str] = []  # the profiles in the list, in its order
         self.tree.bind("<Double-1>", lambda _event: self.app.guard(self.launch)())
+        self.tree.bind("<Return>", lambda _event: self.app.guard(self.launch)())
+        self.tree.bind("<Delete>", lambda _event: self.app.guard(self.delete)())
         bar = ttk.Frame(self)
         bar.pack(fill="x", pady=(10, 0))
         self.button(bar, t("New…"), self.new).pack(side="left")
@@ -527,26 +558,31 @@ class ProfilesTab(Tab):
 
     def selected(self) -> str:
         index = selected_index(self.tree)
-        if index is None:
+        if index is None or index >= len(self.shown):
             raise FogError("Select a profile first.")
-        return self.manager.profiles()[index]
+        return self.shown[index]  # the row that is selected, also if the folders changed since
 
     def refresh(self) -> None:
-        keep = selected_index(self.tree)
+        index = selected_index(self.tree)
+        keep = self.shown[index] if index is not None and index < len(self.shown) else None
         self.tree.delete(*self.tree.get_children())
         profiles = self.manager.profiles()
+        self.shown = profiles
         for profile in profiles:
             try:
-                account = self.manager.account_name(profile) or t("not signed in")
+                account = self.manager.account_name(profile)
                 game = self.manager.game_dir_of(profile) or "–"
             except FogError:
                 account, game = "?", "–"
-            self.tree.insert("", "end", values=(profile, account, "", game))
+            self.tree.insert("", "end", values=(profile, account or t("not signed in"), "", game),
+                             tags=() if account else ("off",))
         children = self.tree.get_children()
         if children:
             active = self.manager.config.get("active")
-            index = profiles.index(active) if keep is None and active in profiles else min(keep or 0, len(children) - 1)
-            self.tree.selection_set(children[index])
+            wanted = keep if keep in profiles else active if active in profiles else None
+            position = profiles.index(wanted) if wanted else min(index or 0, len(children) - 1)
+            self.tree.selection_set(children[position])
+            self.tree.focus(children[position])
         if not self.manager.library:
             self.hint.configure(text=t("Start in the settings: choose a profile folder, or take over Better Together."))
         elif not profiles:
@@ -557,7 +593,7 @@ class ProfilesTab(Tab):
 
     def show_running(self) -> None:
         running = self.app.tracker.running()
-        for item, profile in zip(self.tree.get_children(), self.manager.profiles()):
+        for item, profile in zip(self.tree.get_children(), self.shown):
             self.tree.set(item, "state", t("running") if profile in running else "")
 
     def watch(self) -> None:
@@ -581,7 +617,7 @@ class ProfilesTab(Tab):
         self.need_windows()
         if not self.app.tracker.backend.game_windows():
             raise FogError("No Dead by Daylight window is open.")
-        if messagebox.askyesno(APP_NAME, t("Close every open Dead by Daylight window?"), parent=self):
+        if confirm(t("Close every open Dead by Daylight window?"), self):
             count = self.app.tracker.close_all()
             self.app.say(t("Asked {count} game windows to close.", count=count))
 
@@ -607,7 +643,7 @@ class ProfilesTab(Tab):
     def delete(self) -> None:
         name = self.selected()
         question = t("Delete the profile '{name}' and its Epic sign-in? This cannot be undone.", name=name)
-        if messagebox.askyesno(APP_NAME, question, parent=self, icon="warning"):
+        if confirm(question, self, warn=True):
             self.manager.delete_profile(name)
             self.app.refresh()
 
@@ -660,6 +696,8 @@ class SequencesTab(Tab):
         )
         self.tree.frame.pack(fill="both", expand=True)
         self.tree.bind("<Double-1>", lambda _event: self.app.guard(self.edit)())
+        self.tree.bind("<Return>", lambda _event: self.app.guard(self.edit)())
+        self.tree.bind("<Delete>", lambda _event: self.app.guard(self.remove)())
         bar = ttk.Frame(right)
         bar.pack(fill="x", pady=(10, 0))
         self.button(bar, t("Add…"), self.add).pack(side="left")
@@ -754,7 +792,7 @@ class SequencesTab(Tab):
 
     def delete(self) -> None:
         name = self.need_name()
-        if messagebox.askyesno(APP_NAME, t("Delete the sequence '{name}'?", name=name), parent=self):
+        if confirm(t("Delete the sequence '{name}'?", name=name), self):
             self.manager.delete_sequence(name)
             self.refresh()
 
@@ -826,7 +864,8 @@ class PresetTab(Tab):
         self.choice = tk.StringVar(value=self.live)
         self.chooser = ttk.Combobox(bar, textvariable=self.choice, state="readonly", width=24)
         self.chooser.pack(side="left", padx=(8, 0))
-        self.chooser.bind("<<ComboboxSelected>>", lambda _event: self.app.guard(self.load)())
+        self.chooser.bind("<<ComboboxSelected>>", lambda _event: self.app.guard(self.switch)())
+        self.loaded = self.live  # what the fields show; the chooser returns to it when a switch is called off
         self.button(bar, t("Save"), self.save, accent=True).pack(side="left", padx=(12, 0))
         self.button(bar, t("Save as new preset…"), self.save_as).pack(side="left", padx=(6, 0))
         self.button(bar, t("Delete preset"), self.delete).pack(side="left", padx=(6, 0))
@@ -859,7 +898,16 @@ class PresetTab(Tab):
         except (ValueError, TypeError, FogError):
             return True
 
+    def switch(self) -> None:
+        """Another preset was chosen: ask before edits that are not saved are dropped."""
+        if self.choice.get() != self.loaded and self.dirty() and not confirm(
+                t("'{name}' has changes that are not saved. Discard them?", name=self.loaded), self):
+            self.choice.set(self.loaded)
+            return
+        self.load()
+
     def load(self, quiet: bool = False) -> None:
+        self.loaded = self.choice.get()
         try:
             self.text, self.encoding = self.manager.read_preset(self.kind, self.preset())
         except FogError as error:
@@ -909,9 +957,10 @@ class PresetTab(Tab):
         name = self.preset()
         if not name:
             raise FogError("Choose a preset first. The current game settings cannot be deleted.")
-        if messagebox.askyesno(APP_NAME, t("Delete the preset '{name}'?", name=name), parent=self):
+        if confirm(t("Delete the preset '{name}'?", name=name), self):
             self.manager.delete_preset(self.kind, name)
             self.choice.set(self.live)
+            self.text = ""  # the deleted preset's fields are not edits worth keeping
             self.app.refresh()
 
     def apply(self) -> None:
@@ -1027,6 +1076,8 @@ class InputTab(PresetTab):
         )
         self.tree.frame.pack(fill="both", expand=True)
         self.tree.bind("<Double-1>", lambda _event: self.app.guard(self.edit)())
+        self.tree.bind("<Return>", lambda _event: self.app.guard(self.edit)())
+        self.tree.bind("<Delete>", lambda _event: self.app.guard(self.remove)())
         bar = ttk.Frame(self.area)
         bar.pack(fill="x", pady=(10, 0))
         self.button(bar, t("Add…"), self.add).pack(side="left")
@@ -1101,7 +1152,7 @@ class SettingsTab(Tab):
         for row, (key, label, command) in enumerate(rows):
             ttk.Label(self, text=label).grid(row=row, column=0, sticky="w", pady=5, padx=(0, 14))
             self.paths[key] = tk.StringVar()
-            ttk.Entry(self, textvariable=self.paths[key], state="readonly").grid(row=row, column=1, sticky="ew", pady=5)
+            ttk.Entry(self, textvariable=self.paths[key], state="readonly").grid(row=row, column=1, sticky="ew", pady=3)
             self.button(self, t("Browse…"), command).grid(row=row, column=2, padx=(6, 0))
         row = len(rows)
         self.button(self, t("Download Legendary"), self.app.download_legendary, action=True).grid(
@@ -1131,7 +1182,7 @@ class SettingsTab(Tab):
         chooser.grid(row=row + 2, column=1, sticky="w", pady=5)
         chooser.bind("<<ComboboxSelected>>", lambda _event: self.app.guard(self.store_language)())
         bar = ttk.Frame(self)
-        bar.grid(row=row + 3, column=0, columnspan=3, sticky="w", pady=(18, 0))
+        bar.grid(row=row + 3, column=0, columnspan=3, sticky="w", pady=(10, 0))
         self.button(bar, t("Take over from Better Together…"), self.app.take_over, action=True).pack(side="left")
         self.button(bar, t("Open Fog Launch's data folder"), lambda: open_folder(self.manager.config.dir)).pack(
             side="left", padx=(6, 0))
@@ -1144,7 +1195,7 @@ class SettingsTab(Tab):
                 "The profile folder holds one subfolder per profile with that profile's Epic sign-in. "
                 "Treat it like a password: do not share it or put it in a synced folder."
             ),
-        ).grid(row=row + 4, column=0, columnspan=3, sticky="w", pady=(18, 0))
+        ).grid(row=row + 4, column=0, columnspan=3, sticky="w", pady=(10, 0))
 
     def refresh(self) -> None:
         manager = self.manager
@@ -1210,7 +1261,7 @@ class SettingsTab(Tab):
             "and Better Together can no longer use profiles in the same folder. A profile folder copied to "
             "another PC has to be signed in again."
         ) if on else t("Store the sign-ins of all profiles unencrypted again?")
-        if not messagebox.askyesno(APP_NAME, question, parent=self, icon="warning" if on else "question"):
+        if not confirm(question, self, warn=on):
             self.encrypt.set(not on)
             return
         try:
@@ -1240,23 +1291,34 @@ class App(tk.Tk):
         self.set_icon()
         self.events: queue.Queue[tuple[str, Any]] = queue.Queue()
         self.runner: Runner | None = None
+        self.runners: list[Runner] = []  # every runner whose Legendary may still be running
+        self.worker: threading.Thread | None = None
+        self.closing = False
+        self.instance: FileLock | None = None  # held while this is the one open window (see main)
         self.tracker = Tracker()
-        update.remove_old_exe()
         try:
+            manager.unlock_leftovers()
             manager.seal_leftovers()
-        except FogError:
+        except (FogError, OSError):
             pass
 
-        self.log = tk.Text(self, height=7, background="#0c1113", foreground=HAZE, insertbackground=MIST,
+        log = ttk.Frame(self)
+        log.pack(side="bottom", fill="x", padx=10, pady=(0, 10))
+        self.log = tk.Text(log, height=7, background="#0c1113", foreground=HAZE, insertbackground=MIST,
                            borderwidth=0, highlightthickness=0, padx=10, pady=8, state="disabled", wrap="word")
-        self.log.pack(side="bottom", fill="x", padx=10, pady=(0, 10))
+        bar = ttk.Scrollbar(log, orient="vertical", command=self.log.yview)
+        self.log.configure(yscrollcommand=bar.set)
+        bar.pack(side="right", fill="y")
+        self.log.pack(side="left", fill="x", expand=True)
         bottom = ttk.Frame(self, padding=(10, 8, 10, 8))
         bottom.pack(side="bottom", fill="x")
         self.status = tk.StringVar(value=t("Ready"))
-        ttk.Label(bottom, textvariable=self.status, style="Good.TLabel").pack(side="left")
+        self.status_label = ttk.Label(bottom, textvariable=self.status, style="Good.TLabel")
+        self.status_label.pack(side="left")
         self.cancel_button = ttk.Button(bottom, text=t("Cancel"), command=self.cancel, state="disabled")
         self.cancel_button.pack(side="right")
         ttk.Button(bottom, text=t("Clear log"), command=self.clear_log).pack(side="right", padx=(0, 6))
+        ttk.Button(bottom, text=t("Copy log"), command=self.copy_log).pack(side="right", padx=(0, 6))
 
         self.notebook = ttk.Notebook(self)
         self.notebook.pack(fill="both", expand=True, padx=10, pady=(10, 0))
@@ -1268,7 +1330,7 @@ class App(tk.Tk):
         self.refresh()
         self.after(100, self.drain)
         self.after(300, self.first_start)
-        self.warm_legendary()
+        self.after(600, self.warm_legendary, True)  # once the window is drawn, so it does not slow that down
 
     # ----------------------------------------------------------------- helpers
 
@@ -1279,7 +1341,9 @@ class App(tk.Tk):
                 import ctypes
 
                 # Without its own ID, Windows groups the window under Python's icon.
-                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("senisinx.FogLaunch")
+                shell32 = ctypes.WinDLL("shell32", winmode=SYSTEM32_ONLY)
+                shell32.SetCurrentProcessExplicitAppUserModelID.argtypes = [ctypes.c_wchar_p]
+                shell32.SetCurrentProcessExplicitAppUserModelID("senisinx.FogLaunch")
                 self.iconbitmap(default=str(ASSETS / "icon.ico"))
             # The large picture for big icons, the simpler 32 px variant for the title bar and the taskbar.
             self.logo = tk.PhotoImage(file=str(ASSETS / "icon.png"))
@@ -1305,19 +1369,36 @@ class App(tk.Tk):
         for tab in self.tabs:
             tab.refresh()
 
-    def say(self, text: str) -> None:
+    def say(self, text: str, bad: bool = False) -> None:
         self.status.set(text)
+        self.status_label.configure(style="Bad.TLabel" if bad else "Good.TLabel")
 
     def write_log(self, text: str) -> None:
+        """Add to the log. It keeps the newest LOG_LINES lines and stays where the user scrolled to."""
+        lines = text.splitlines(keepends=True)
+        if len(lines) > LOG_LINES:  # more than the log holds: only the end of it is ever seen
+            text = "".join(lines[-LOG_LINES:])
+        at_end = self.log.yview()[1] >= 0.999
         self.log.configure(state="normal")
         self.log.insert("end", text)
-        self.log.see("end")
+        # The line "end-1c" is on is empty when the text ends with a line break, as it nearly always does.
+        ended = self.log.get("end-2c", "end-1c") == "\n"
+        extra = int(self.log.index("end-1c").split(".")[0]) - (1 if ended else 0) - LOG_LINES
+        if extra > 0:
+            self.log.delete("1.0", f"{extra + 1}.0")
+        if at_end:
+            self.log.see("end")
         self.log.configure(state="disabled")
 
     def clear_log(self) -> None:
         self.log.configure(state="normal")
         self.log.delete("1.0", "end")
         self.log.configure(state="disabled")
+
+    def copy_log(self) -> None:
+        self.clipboard_clear()
+        self.clipboard_append(self.log.get("1.0", "end-1c"))
+        self.say(t("Log copied."))
 
     # ------------------------------------------------------- background work
 
@@ -1338,6 +1419,7 @@ class App(tk.Tk):
             return
         runner = Runner(self.manager, lambda kind, text: self.events.put((kind, text)), t, self.tracker)
         self.runner = runner
+        self.runners = [old for old in self.runners if old.running()] + [runner]
         self.set_busy(True)
         self.say(label)
 
@@ -1355,7 +1437,8 @@ class App(tk.Tk):
                 if then:
                     self.events.put(("then", lambda: then(result)))
 
-        threading.Thread(target=run, daemon=True).start()
+        self.worker = threading.Thread(target=run, daemon=True)
+        self.worker.start()
 
     def check_legendary(self) -> bool:
         """Make sure Legendary is there and trusted; ask about an unknown build."""
@@ -1366,7 +1449,7 @@ class App(tk.Tk):
                 "Only continue if you downloaded this file yourself from Legendary's official releases. "
                 "Trust it from now on?"
             )
-            if not messagebox.askyesno(APP_NAME, question, parent=self, icon="warning"):
+            if not confirm(question, self, warn=True):
                 return False
             self.manager.trust_legendary(error.sha256)
         return True
@@ -1382,26 +1465,40 @@ class App(tk.Tk):
             self.runner.stop()
 
     def drain(self) -> None:
+        """Take what the worker sent. Log lines are written in one go, however many came."""
+        lines: list[str] = []
+
+        def flush() -> None:
+            if lines:
+                self.write_log("".join(lines))
+                lines.clear()
+
         try:
-            while True:
+            for _ in range(EVENTS_PER_LOOK):
                 kind, text = self.events.get_nowait()
                 if kind == "log":
-                    self.write_log(text)
+                    lines.append(text)
                 elif kind == "status":
                     self.say(text)
                 elif kind == "then":
-                    text()
+                    flush()
+                    if not self.closing:
+                        text()
                 else:
+                    flush()
                     self.runner = None
+                    if self.closing:
+                        continue
                     self.set_busy(False)
                     self.refresh()
-                    self.say(text)
+                    self.say(text, bad=kind == "fail")
                     if kind == "fail":
                         self.write_log(text + "\n")
                         messagebox.showerror(APP_NAME, text, parent=self)
         except queue.Empty:
             pass
-        self.after(100, self.drain)
+        flush()
+        self.after(100 if self.events.empty() else 10, self.drain)
 
     # ----------------------------------------------------------------- flows
 
@@ -1419,7 +1516,7 @@ class App(tk.Tk):
 
     def update_program(self) -> None:
         """Ask GitHub for the newest release, then offer it."""
-        self.work(t("Looking for a new version"), lambda _runner: update.latest_release(), legendary=False,
+        self.work(t("Looking for a new version"), lambda _runner: updates().latest_release(), legendary=False,
                   then=self.offer_update)
 
     @staticmethod
@@ -1437,7 +1534,8 @@ class App(tk.Tk):
 
         return report
 
-    def offer_update(self, release: update.Release) -> None:
+    def offer_update(self, release: "update_module.Release") -> None:
+        update = updates()
         if not release.newer:
             messagebox.showinfo(APP_NAME, t("Fog Launch {version} is the newest version.", version=__version__),
                                 parent=self)
@@ -1462,11 +1560,12 @@ class App(tk.Tk):
             messagebox.showinfo(APP_NAME, t("Fog Launch is already up to date."), parent=self)
             return
         question = t("{count} files were updated. Restart Fog Launch now to use the new version?", count=changed)
-        if messagebox.askyesno(APP_NAME, question, parent=self):
+        if messagebox.askyesno(APP_NAME, question, parent=self) and self.close():
+            update = updates()
             subprocess.Popen(update.restart_command(), cwd=update.program_dir(), env=update.restart_environment())
-            self.close()
 
     def download_legendary(self) -> None:
+        update = updates()
         question = t(
             "Download Legendary {version} from its official GitHub releases? Fog Launch keeps the file only "
             "if its checksum is right.",
@@ -1491,11 +1590,17 @@ class App(tk.Tk):
         self.work(t("Creating a shortcut"), lambda _runner: cli.create_shortcut(kind, name, label), legendary=False,
                   then=lambda path: self.say(t("Shortcut created: {file}", file=path)))
 
-    def warm_legendary(self) -> None:
-        """Hash legendary.exe in the background, so the first launch does not wait for it in the window."""
+    def warm_legendary(self, first: bool = False) -> None:
+        """Hash legendary.exe in the background, so the first launch does not wait for it in the window.
+
+        At the start the same thread loads the update code, which the window
+        does not need to open, and removes what an update left behind.
+        """
 
         def check() -> None:
             try:
+                if first:
+                    updates().remove_old_exe()
                 self.manager.legendary()
             except Exception:  # noqa: BLE001 - only filling the cache; the real check reports problems
                 pass
@@ -1503,6 +1608,12 @@ class App(tk.Tk):
         threading.Thread(target=check, daemon=True).start()
 
     def first_start(self) -> None:
+        unreadable = self.manager.config.unreadable
+        if unreadable:
+            messagebox.showwarning(APP_NAME, t(
+                "Fog Launch's settings file could not be read, so it starts with empty settings. "
+                "Your profiles are not affected. The unreadable file was kept as '{file}'.", file=unreadable),
+                parent=self)
         if self.manager.library:
             return
         if better_together_dir():
@@ -1512,11 +1623,66 @@ class App(tk.Tk):
                 return
         self.notebook.select(len(self.tabs) - 1)
 
-    def close(self) -> None:
+    def unsaved(self) -> list[str]:
+        """The titles of the preset tabs that hold edits which are not saved."""
+        return [t(tab.title) for tab in self.tabs if isinstance(tab, PresetTab) and tab.dirty()]
+
+    def close(self) -> bool:
+        """Close the window, after asking about work in progress and unsaved edits. False: it stays open.
+
+        A sequence in progress is stopped first, so that it gives the game's
+        settings file back writable, and a Legendary that is still starting a
+        game is waited for, so that its sign-in is encrypted again. The window
+        is gone at once; the program follows within CLOSE_WAIT seconds.
+        """
+        if self.closing:
+            return True
+        if self.runner and not confirm(
+                t("Fog Launch is still working. Stop it and close? Games that are already running stay open."), self):
+            return False
+        unsaved = self.unsaved()
+        if unsaved and not confirm(
+                t("There are changes that are not saved in: {tabs}. Close anyway?", tabs=", ".join(unsaved)), self):
+            return False
+        self.closing = True
         if self.runner:
             self.runner.stop()
+        if self.instance:
+            self.instance.release()  # the window is gone for the user: another one may open
+        self.withdraw()
+        self._leave(time.monotonic() + CLOSE_WAIT)
+        return True
+
+    def _leave(self, deadline: float) -> None:
+        working = bool(self.worker and self.worker.is_alive())
+        waiting = self.manager.encrypting and any(runner.running() for runner in self.runners)
+        if (working or waiting) and time.monotonic() < deadline:
+            self.after(100, self._leave, deadline)
+            return
         self.destroy()
+
+    def destroy(self) -> None:
+        """Drop the timers that are still waiting (drain, watch), so none fires into a window that is gone."""
+        try:
+            for job in self.tk.splitlist(self.tk.call("after", "info")):
+                self.tk.call("after", "cancel", job)  # each widget removes its own callbacks when destroyed
+        except tk.TclError:
+            pass
+        super().destroy()
 
 
 def main() -> None:
-    App(Manager()).mainloop()
+    manager = Manager()
+    instance = FileLock(manager.config.dir / "window.lock")
+    end = time.monotonic() + 3  # a window that is just closing, or restarting after an update, lets go soon
+    while not instance.acquire():
+        if time.monotonic() >= end:
+            set_language(manager.config.get("language") or "auto")
+            cli.show_error(t("Fog Launch is already open. Use that window; two windows would overwrite each "
+                             "other's settings."))
+            return
+        time.sleep(0.1)
+    app = App(manager)
+    app.instance = instance
+    app.mainloop()
+    instance.release()

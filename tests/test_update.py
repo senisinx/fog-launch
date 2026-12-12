@@ -7,6 +7,7 @@ import tempfile
 import threading
 import unittest
 import urllib.error
+import urllib.request
 import zipfile
 from pathlib import Path
 from unittest import mock
@@ -36,7 +37,7 @@ def release_json(tag="v9.0.0", assets=("FogLaunch.exe", "SHA256SUMS.txt")):
         "tag_name": tag,
         "body": "Notes",
         "html_url": f"https://github.com/senisinx/Fog-Launch/releases/tag/{tag}",
-        "assets": [{"name": name, "browser_download_url": f"https://example.invalid/{name}"} for name in assets],
+        "assets": [{"name": name, "browser_download_url": f"{update.DOWNLOAD_PREFIX}{tag}/{name}"} for name in assets],
     }
 
 
@@ -50,7 +51,8 @@ class ReleaseTests(unittest.TestCase):
 
     def test_release_fields(self):
         release = update.parse_release(release_json())
-        self.assertEqual(release.assets["FogLaunch.exe"], "https://example.invalid/FogLaunch.exe")
+        self.assertEqual(release.assets["FogLaunch.exe"],
+                         "https://github.com/senisinx/Fog-Launch/releases/download/v9.0.0/FogLaunch.exe")
         with self.assertRaises(FogError):
             update.parse_release({"body": "no tag"})
 
@@ -130,6 +132,31 @@ class ExeTests(unittest.TestCase):
         with mock.patch.object(update, "frozen", return_value=True):
             with self.assertRaises(FogError):
                 update.install(release, self.exe.parent)
+
+
+class DownloadSourceTests(unittest.TestCase):
+    def test_files_from_anywhere_else_are_not_offered(self):
+        data = release_json()
+        data["assets"][0]["browser_download_url"] = "https://example.invalid/FogLaunch.exe"
+        data["assets"].append({"name": "extra.exe",
+                               "browser_download_url": "http://github.com/senisinx/Fog-Launch/releases/download/x"})
+        release = update.parse_release(data)
+        self.assertEqual(list(release.assets), ["SHA256SUMS.txt"])
+        with mock.patch.object(update, "frozen", return_value=True), mock.patch.object(update, "fetch") as fetch:
+            with self.assertRaises(FogError):
+                update.install(release, Path("."))
+        fetch.assert_not_called()
+
+    def test_a_redirect_away_from_https_is_refused(self):
+        handler = update._HttpsOnly()
+        request = urllib.request.Request("https://github.com/x")
+        with self.assertRaises(urllib.error.HTTPError):
+            handler.redirect_request(request, None, 302, "Found", {}, "http://example.invalid/x")
+        with self.assertRaises(urllib.error.HTTPError):
+            handler.redirect_request(request, None, 302, "Found", {}, "file:///C:/Windows/win.ini")
+        followed = handler.redirect_request(request, None, 302, "Found", {}, "https://objects.example.invalid/x")
+        self.assertEqual(followed.full_url, "https://objects.example.invalid/x")
+        self.assertTrue(any(isinstance(h, update._HttpsOnly) for h in update._opener.handlers))
 
 
 class FetchTests(unittest.TestCase):

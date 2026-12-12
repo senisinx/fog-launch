@@ -4,11 +4,22 @@ Skipped where Python has no Tk; the smoke test also needs a display (CI runs
 it under xvfb on Linux and directly on Windows).
 """
 
+import itertools
 import os
+import stat
 import tempfile
+import time
 import unittest
 from types import SimpleNamespace
 from unittest import mock
+
+from fog_launch import ini
+from fog_launch.i18n import set_language
+from fog_launch.store import Cancelled, FileLock
+
+from .test_fog_launch import Sandbox
+
+REAL_SLEEP = time.sleep  # Sandbox turns the waits of a launch off; one test here needs them
 
 try:
     import tkinter as tk
@@ -76,6 +87,174 @@ class WindowSmokeTest(unittest.TestCase):
                 app.update()
             finally:
                 app.close()
+
+
+@unittest.skipIf(gui is None, "needs tkinter")
+class WindowTests(Sandbox):
+    """The real window on the sandbox's folders, with every question answered by the test."""
+
+    def setUp(self):
+        super().setUp()
+        try:
+            probe = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(f"no display: {error}")
+        probe.destroy()
+        self.boxes = []
+        for name in ("showerror", "showinfo", "showwarning"):
+            patch = mock.patch.object(gui.messagebox, name, lambda *args, **_: self.boxes.append(args[1]))
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.answer = True
+        self.asked = []
+        patch = mock.patch.object(gui, "confirm", lambda question, *_, **__: self.asked.append(question) or self.answer)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.manager.config.data["language"] = "en"
+        self.addCleanup(set_language, "en")
+        self.app = gui.App(self.manager)
+        self.gone = []
+        destroy = self.app.destroy
+        self.app.destroy = lambda: (self.gone.append(True), destroy())
+        self.addCleanup(lambda: self.gone or destroy())
+        self.app.update()
+
+    def pump(self, done, seconds=10):
+        end = time.monotonic() + seconds
+        while not done():
+            self.assertLess(time.monotonic(), end, "the window did not get there in time")
+            if not self.gone:
+                self.app.update()
+            REAL_SLEEP(0.01)
+
+    def lines(self):
+        return self.app.log.get("1.0", "end-1c").splitlines()
+
+    def test_the_log_keeps_only_the_newest_lines(self):
+        for number in range(gui.LOG_LINES * 2 + 500):
+            self.app.events.put(("log", f"line {number}\n"))
+        self.pump(self.app.events.empty)
+        self.app.update()
+        lines = self.lines()
+        self.assertEqual(len(lines), gui.LOG_LINES)
+        self.assertEqual(lines[-1], f"line {gui.LOG_LINES * 2 + 499}")
+        self.assertEqual(lines[0], f"line {gui.LOG_LINES + 500}")
+        self.app.write_log("one more\n")
+        self.assertEqual((len(self.lines()), self.lines()[-1]), (gui.LOG_LINES, "one more"))
+
+    def test_log_lines_come_before_the_end_of_their_job(self):
+        self.app.events.put(("log", "first\n"))
+        self.app.events.put(("fail", "it failed"))
+        self.app.events.put(("log", "after\n"))
+        self.pump(self.app.events.empty)
+        self.assertEqual(self.lines(), ["first", "it failed", "after"])
+        self.assertEqual(self.boxes, ["it failed"])
+        self.assertEqual(str(self.app.status_label.cget("style")), "Bad.TLabel")
+        self.app.say("fine again")
+        self.assertEqual(str(self.app.status_label.cget("style")), "Good.TLabel")
+
+    def test_the_selected_row_is_the_profile_that_is_used(self):
+        self.signed_in("bravo", "delta")
+        self.app.refresh()
+        tab = self.app.tabs[0]
+        tab.tree.selection_set(tab.tree.get_children()[1])
+        self.assertEqual(tab.selected(), "delta")
+        self.manager.create_profile("alpha")  # a folder appears without the list being read again
+        self.assertEqual(tab.selected(), "delta")
+        self.app.refresh()
+        self.assertEqual(tab.selected(), "delta", "the selection follows the profile, not the row number")
+
+    def test_closing_asks_first_while_a_job_runs_and_then_lets_it_stop(self):
+        stopped = []
+
+        def job(runner):
+            while not runner.cancel.is_set():
+                REAL_SLEEP(0.01)
+            stopped.append(True)
+            raise Cancelled()
+
+        self.app.work("job", job, legendary=False)
+        self.answer = False
+        self.assertFalse(self.app.close())
+        self.assertFalse(self.gone or stopped)
+        self.answer = True
+        self.assertTrue(self.app.close())
+        self.pump(lambda: self.gone)
+        self.assertEqual(stopped, [True])
+        self.assertFalse(self.app.worker.is_alive())
+
+    def test_closing_during_a_sequence_gives_the_settings_file_back_writable(self):
+        self.signed_in("one", "two")
+        text, encoding = self.manager.read_preset("graphics", None)
+        self.manager.write_preset("graphics", "low", ini.graphics_to_text(text, {"width": 1280}), encoding)
+        self.manager.save_sequence("duo", [{"profile": "one", "graphics": "low"}, {"profile": "two"}], 30)
+        with mock.patch("fog_launch.runner.time.sleep", REAL_SLEEP):
+            self.app.work("duo", lambda runner: runner.run_sequence("duo"))
+            self.pump(lambda: not self.settings.stat().st_mode & stat.S_IWRITE)
+            self.assertTrue(self.app.close())
+            self.pump(lambda: self.gone)
+        self.assertTrue(self.settings.stat().st_mode & stat.S_IWRITE)
+        self.assertFalse((self.manager.config.dir / "locked.json").exists())
+        self.app.runners[-1].finish()
+        self.assertEqual([call["profile"] for call in self.calls() if call["args"][0] == "launch"], ["one"])
+
+    def test_unsaved_preset_edits_are_asked_about(self):
+        text, encoding = self.manager.read_preset("graphics", None)
+        self.manager.write_preset("graphics", "low", ini.graphics_to_text(text, {"width": 1280}), encoding)
+        self.app.refresh()
+        tab = self.app.tabs[2]
+        tab.variables["width"].set("1600")
+        self.assertEqual(self.app.unsaved(), ["Graphics"])
+        tab.choice.set("low")
+        self.answer = False
+        tab.switch()
+        self.assertEqual((tab.choice.get(), tab.variables["width"].get()), (tab.live, "1600"))
+        self.assertFalse(self.app.close(), "closing asks too")
+        self.assertFalse(self.gone)
+        tab.choice.set("low")
+        self.answer = True
+        tab.switch()
+        self.assertEqual((tab.choice.get(), tab.variables["width"].get()), ("low", "1280"))
+        self.assertEqual(self.app.unsaved(), [])
+        self.assertEqual(len(self.asked), 3)
+
+    def test_an_unreadable_settings_file_is_reported(self):
+        self.manager.config.unreadable = self.manager.config.path.with_name("config.json.broken")
+        self.app.first_start()
+        self.assertEqual(len(self.boxes), 1)
+        self.assertIn("config.json.broken", self.boxes[0])
+
+
+class OneWindowTests(unittest.TestCase):
+    def test_a_second_window_is_refused(self):
+        if gui is None:
+            self.skipTest("needs tkinter")
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"FOG_LAUNCH_HOME": home}):
+            first = FileLock(os.path.join(home, "window.lock"))
+            self.assertTrue(first.acquire())
+            shown = []
+            with mock.patch.object(gui.cli, "show_error", shown.append), mock.patch.object(gui, "App") as app, \
+                    mock.patch.object(gui.time, "sleep"), \
+                    mock.patch.object(gui.time, "monotonic", side_effect=itertools.count(0, 2).__next__):
+                gui.main()
+            app.assert_not_called()
+            self.assertEqual(len(shown), 1)
+            first.release()
+            with mock.patch.object(gui, "App") as app:
+                gui.main()
+            app.assert_called_once()
+            self.assertFalse(os.path.exists(os.path.join(home, "window.lock")))
+
+    def test_a_lock_is_free_again_once_it_is_released(self):
+        with tempfile.TemporaryDirectory() as home:
+            one, two = FileLock(os.path.join(home, "x.lock")), FileLock(os.path.join(home, "x.lock"))
+            self.assertTrue(one.acquire())
+            self.assertTrue(one.acquire())
+            self.assertFalse(two.acquire())
+            one.release()
+            self.assertTrue(two.acquire())
+            two.release()
+            self.assertFalse(os.path.exists(os.path.join(home, "x.lock")))
 
 
 if __name__ == "__main__":

@@ -96,9 +96,10 @@ oldest launch still waiting for one, so a game started some other way at the sam
   **This file works like a password.** Do not share it or put it in a synced folder.
 - **Encrypted sign-ins** (optional, **Settings**). The sign-in is then stored encrypted by Windows (DPAPI),
   tied to your Windows user on this PC. It is decrypted only while Legendary runs for that profile and
-  encrypted again right after, because Legendary refreshes it. This protects against copying the folder to
-  another PC, not against programs running under your own Windows user. Better Together cannot use encrypted
-  profiles.
+  encrypted again right after, because Legendary refreshes it. A window and desktop shortcuts may run at the
+  same time: the sign-in is encrypted again by the last one that used it. This protects against copying the
+  folder to another PC, not against programs running under your own Windows user. Better Together cannot use
+  encrypted profiles.
 - **Legendary check.** Before every use, Fog Launch checks Legendary's SHA-256 against the official builds it
   knows. Another file only runs after you confirm it once.
 - **Signing in.** Either Legendary's own sign-in window, or Epic's page in your browser and the code it
@@ -107,11 +108,16 @@ oldest launch still waiting for one, so a game started some other way at the sam
   `--skip-version-check`, because the profiles share one installation record.
 - **Presets.** A preset is a full copy of `GameUserSettings.ini` or `Input.ini`. In a launch sequence it is
   copied over the game's file and set read-only until the game has read it; the file from before is kept in
-  Fog Launch's `backups` folder (the last ten). The editors only change keys that already exist in the file
-  and leave every other line as it was.
+  Fog Launch's `backups` folder (the last ten). If a sequence is cut short (the PC is switched off, the
+  program is ended), the next start makes the file writable again; a file you set read-only yourself is left
+  alone. The editors only change keys that already exist in the file and leave every other line as it was.
 - **Windows.** Game windows are found, moved and closed with Windows' ordinary window functions. Fog Launch
   opens no handle to the game's process.
-- **Own files.** Settings, backups and the log are in `%APPDATA%\FogLaunch`.
+- **Own files.** Settings, backups and the log are in `%APPDATA%\FogLaunch`. A settings file that cannot be
+  read is kept as `config.json.broken` instead of being overwritten. Only one window opens at a time, because
+  two would overwrite each other's settings; shortcuts still run beside it.
+- **Closing.** Closing the window while a sequence runs asks first, then stops the sequence and gives the
+  game's settings file back writable. Games that are already running stay open.
 - **Network.** Fog Launch goes online only when you press **Update Fog Launch…** or **Download Legendary**.
   Otherwise Legendary talks to Epic, and the sign-in by code opens a page in your browser.
 
@@ -129,7 +135,8 @@ acceptable is between you, Epic and Behaviour.
   `SHA256SUMS.txt`, and only the files inside it are replaced.
 
 Downloads show their progress in the status line, stop when you press **Cancel**, and are tried again twice
-after a dropped connection. Work on `main` that is not released yet is never installed. Profiles, settings and a `legendary.exe` next to
+after a dropped connection. Files are only taken from the releases of this repository, and a download is never redirected to an address
+without HTTPS. Work on `main` that is not released yet is never installed. Profiles, settings and a `legendary.exe` next to
 the program are not touched. Nothing is checked or downloaded in the background.
 
 ## Publishing a release

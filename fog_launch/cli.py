@@ -67,6 +67,7 @@ def run_without_window(manager: Manager, sequence: str | None, profile: str | No
 
         runner = Runner(manager, emit, t, tracker)
         try:
+            manager.unlock_leftovers()
             manager.seal_leftovers()
             if sequence is not None:
                 runner.run_sequence(check_name(sequence))
@@ -122,6 +123,13 @@ SHORTCUT_SCRIPT = (
 )
 
 
+def powershell() -> str:
+    """Windows' own PowerShell by its full path, so that no other program of that name can be started."""
+    root = os.environ.get("SystemRoot") or r"C:\Windows"
+    program = Path(root) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    return str(program) if program.is_file() else "powershell"
+
+
 def create_shortcut(kind: str, name: str, label: str) -> str:
     """Put a shortcut on the desktop. Returns its path. Windows only.
 
@@ -134,7 +142,7 @@ def create_shortcut(kind: str, name: str, label: str) -> str:
     env = dict(os.environ, FL_FILE=f"{label}.lnk", FL_TARGET=target, FL_ARGS=arguments, FL_DIR=folder,
                FL_ICON=icon, FL_TEXT=f"{APP_NAME}: {name}")
     result = subprocess.run(
-        ["powershell", "-NoProfile", "-NonInteractive", "-Command", SHORTCUT_SCRIPT],
+        [powershell(), "-NoProfile", "-NonInteractive", "-Command", SHORTCUT_SCRIPT],
         env=env,
         capture_output=True,
         text=True,
