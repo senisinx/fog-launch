@@ -9,7 +9,7 @@ from typing import Any
 from . import arrange
 from .arrange import Monitor, Rect
 from .core import Manager, check_position
-from .gui import EMBER, EMBER_INK, GROUND, HAZE, LINE, MIST, PANEL, Dialog
+from .gui import EMBER_INK, GROUND, HAZE, LINE, MIST, PANEL, SOFT, Dialog
 from .i18n import t
 from .store import APP_NAME
 from .windows import Tracker
@@ -64,7 +64,7 @@ class ArrangeDialog(Dialog):
         middle = ttk.Frame(self.body)
         middle.pack(fill="both", expand=True)
         self.canvas = tk.Canvas(middle, width=CANVAS_W, height=CANVAS_H, background="#0c1113",
-                                highlightthickness=1, highlightbackground=LINE, cursor="arrow")
+                                highlightthickness=0, cursor="arrow")
         self.canvas.pack(side="left")
         self.canvas.bind("<ButtonPress-1>", self.press)
         self.canvas.bind("<B1-Motion>", self.motion)
@@ -75,7 +75,7 @@ class ArrangeDialog(Dialog):
         side.pack(side="left", fill="y")
         ttk.Label(side, text=t("Windows")).pack(anchor="w")
         self.list = tk.Listbox(side, width=26, height=8, exportselection=False, background=PANEL, foreground=MIST,
-                               selectbackground=EMBER, selectforeground=EMBER_INK, highlightthickness=0,
+                               selectbackground=SOFT, selectforeground=MIST, highlightthickness=0,
                                borderwidth=0, activestyle="none")
         self.list.pack(fill="x", pady=(4, 10))
         self.list.bind("<<ListboxSelect>>", lambda _event: self.pick_from_list())

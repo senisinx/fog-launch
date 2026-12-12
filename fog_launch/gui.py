@@ -49,6 +49,10 @@ OK = "#86c79a"
 BAD = "#ef7d70"
 CALL = "#261f18"       # the hint for the next step, and its outline
 CALL_LINE = "#5a4128"
+FAINT = "#161d21"      # a button or field that cannot be used now
+EMBER_LIGHT = "#f0b377"
+RADIUS = 6             # of buttons and fields
+BOX = (96, 32)         # the picture such a surface is stretched from
 SIDE_WIDTH = 228
 LOG_LINES = 2000        # the log keeps this many lines; older ones are dropped
 EVENTS_PER_LOOK = 4000  # what one look at the worker's messages handles before the window gets its turn
@@ -130,40 +134,215 @@ def apply_style(root: tk.Misc) -> None:
     style.configure("Bad.TLabel", foreground=BAD)
     style.configure("Title.TLabel", font=(family, 15, "bold"))
     style.configure("Page.TLabel", font=(family, 11, "bold"))
-    style.configure("Pill.TFrame", background=SUBTLE)
     for name, colour in (("Idle", HAZE), ("Busy", EMBER), ("Good", OK), ("Bad", BAD)):
-        style.configure(f"{name}.Pill.TLabel", background=SUBTLE, foreground=MIST if name == "Idle" else colour)
-    style.configure("Call.TFrame", background=CALL)
+        style.configure(f"{name}.Pill.TLabel", foreground=MIST if name == "Idle" else colour)
+        style.configure(f"{name}.Dot.TLabel", foreground=colour)
     style.configure("Call.TLabel", background=CALL, foreground=MIST, font=(family, 10, "bold"))
-    style.configure("TButton", background=PANEL, foreground=MIST, padding=(12, 5), borderwidth=1, width=0)
-    style.map("TButton", background=[("disabled", SUBTLE), ("pressed", HOVER), ("active", SUBTLE)],
-              foreground=[("disabled", HAZE)], bordercolor=[("focus", EMBER)])
-    style.configure("Accent.TButton", background=EMBER, foreground=EMBER_INK, font=(family, 10, "bold"))
-    style.map("Accent.TButton", background=[("disabled", GROUND), ("active", "#f0b377")],
-              foreground=[("disabled", LINE)])
+
+    # Nothing has a hard outline: buttons and fields are rounded surfaces, drawn once as small pictures that ttk
+    # stretches (Tk itself only knows square boxes); lists and groups sit on the window without a frame.
+    pictures = root.fog_pictures = {}  # type: ignore[attr-defined]  # Tk drops a picture nobody holds
+
+    def box(key: str, fill: str, edge: str = "", back: str = GROUND) -> tk.PhotoImage:
+        # ttk fills the middle of a stretched picture with copies of the picture's middle, one by one: with a
+        # picture just large enough for its corners that is thousands of tiny copies per window, and Tk on
+        # Windows then has no time left for anything else. So the picture is about as large as a button.
+        # Only the corners are round, so only they are worked out; the rest is filled in one go.
+        (wide, high), small, r = BOX, 2 * RADIUS + 2, RADIUS
+        layers: list[tuple[Any, ...]] = [("box", 0, 0, small, small, r, edge or fill)]
+        if edge:
+            layers.append(("box", 1, 1, small - 1, small - 1, r - 1, fill))
+        corner = dots(small, small, back, layers)
+        image = pictures[key] = tk.PhotoImage(master=root, width=wide, height=high)
+        image.put(edge or fill, to=(0, 0, wide, high))
+        if edge:
+            image.put(fill, to=(1, 1, wide - 1, high - 1))
+        for x, left in ((0, 0), (wide - r, small - r)):
+            for y, top in ((0, 0), (high - r, small - r)):
+                image.put(" ".join("{" + " ".join(row[left:left + r]) + "}" for row in corner[top:top + r]), to=(x, y))
+        return image
+
+    def surface(element: str, normal: tk.PhotoImage, *states: tuple[str, tk.PhotoImage]) -> None:
+        if element not in style.element_names():
+            small = 2 * RADIUS + 2  # the picture is larger than the smallest button may be
+            style.element_create(element, "image", normal, *states, border=RADIUS, sticky="nsew",
+                                 width=small, height=small)
+
+    def button(name: str, element: str) -> None:
+        style.layout(name, [(element, {"sticky": "nswe", "children": [
+            ("Button.padding", {"sticky": "nswe", "children": [("Button.label", {"sticky": "nswe"})]})]})])
+
+    surface("Fog.button", box("button", SUBTLE),
+            ("disabled", box("button off", FAINT)), ("pressed", box("button down", LINE)),
+            ("focus", box("button focus", SUBTLE, EMBER)), ("active", box("button over", HOVER)))
+    surface("FogAccent.button", box("accent", EMBER),
+            ("disabled", box("accent off", FAINT)), ("pressed", box("accent down", EMBER_LIGHT)),
+            ("focus", box("accent focus", EMBER, MIST)), ("active", box("accent over", EMBER_LIGHT)))
+    surface("FogCall.button", box("call", CALL_LINE, back=CALL),
+            ("focus", box("call focus", CALL_LINE, EMBER, CALL)), ("active", box("call over", "#6d5033", back=CALL)))
+    surface("Fog.field", box("field", PANEL),
+            ("disabled", box("field off", FAINT)), ("focus", box("field focus", PANEL, EMBER)))
+    style.configure("TButton", foreground=MIST, padding=(9, 3), anchor="center", width=0)
+    style.map("TButton", foreground=[("disabled", LINE)])
+    button("TButton", "Fog.button")
+    style.configure("Accent.TButton", foreground=EMBER_INK, font=(family, 10, "bold"))
+    style.map("Accent.TButton", foreground=[("disabled", LINE)])
+    button("Accent.TButton", "FogAccent.button")
+    style.configure("Call.TButton", background=CALL)
+    button("Call.TButton", "FogCall.button")
+
+    def arrow(key: str, points: tuple[float, ...], height: int, back: str, ink: str) -> tk.PhotoImage:
+        pictures[key] = picture(root, 10, height, back, [("line", points, 1.5, ink)])
+        return pictures[key]
+
+    for element, points, room in (("FogCombo.downarrow", (1, 1, 5, 5, 9, 1), 22),
+                                  ("FogSpin.uparrow", (2, 4, 5, 1, 8, 4), 11),
+                                  ("FogSpin.downarrow", (2, 1, 5, 4, 8, 1), 11)):
+        height = 6 if room == 22 else 5
+        if element not in style.element_names():
+            style.element_create(element, "image", arrow(element, points, height, PANEL, HAZE),
+                                 ("disabled", arrow(element + " off", points, height, FAINT, LINE)),
+                                 sticky="", width=22, height=room)
     for name in ("TEntry", "TCombobox", "TSpinbox"):
-        style.configure(name, fieldbackground=PANEL, foreground=MIST, insertcolor=MIST,
-                        arrowcolor=MIST, background=PANEL, padding=4)
-        style.map(name, fieldbackground=[("disabled", GROUND), ("readonly", PANEL)],
-                  foreground=[("disabled", LINE)], arrowcolor=[("disabled", LINE)],
-                  background=[("disabled", GROUND)], selectbackground=[("readonly", PANEL)],
+        style.configure(name, foreground=MIST, insertcolor=MIST, padding=(7, 2), selectbackground=LINE,
+                        selectforeground=MIST)
+        style.map(name, foreground=[("disabled", LINE)], selectbackground=[("readonly", PANEL)],
                   selectforeground=[("readonly", MIST)])
-    style.configure("TCheckbutton", background=GROUND, foreground=MIST, indicatorcolor=PANEL)
-    style.map("TCheckbutton", background=[("active", GROUND)], foreground=[("disabled", LINE)],
-              indicatorcolor=[("selected", EMBER)])
-    style.configure("TRadiobutton", background=GROUND, foreground=MIST, indicatorcolor=PANEL)
-    style.map("TRadiobutton", background=[("active", GROUND)], indicatorcolor=[("selected", EMBER)])
-    style.configure("TNotebook", background=GROUND, borderwidth=0)
-    style.configure("TNotebook.Tab", background=GROUND, foreground=HAZE, padding=(16, 8))
-    style.map("TNotebook.Tab", background=[("selected", PANEL)], foreground=[("selected", EMBER)])
-    style.configure("Treeview", background=PANEL, fieldbackground=PANEL, foreground=MIST,
-                    rowheight=26, borderwidth=0)
+
+    def inside(kind: str) -> tuple[str, dict[str, Any]]:
+        return f"{kind}.padding", {"sticky": "nswe", "children": [(f"{kind}.textarea", {"sticky": "nswe"})]}
+
+    style.layout("TEntry", [("Fog.field", {"sticky": "nswe", "children": [inside("Entry")]})])
+    style.layout("TCombobox", [("Fog.field", {"sticky": "nswe", "children": [
+        ("FogCombo.downarrow", {"side": "right", "sticky": ""}), inside("Combobox")]})])
+    style.layout("TSpinbox", [("Fog.field", {"sticky": "nswe", "children": [
+        ("null", {"side": "right", "sticky": "", "children": [
+            ("FogSpin.uparrow", {"side": "top", "sticky": "e"}),
+            ("FogSpin.downarrow", {"side": "bottom", "sticky": "e"})]}), inside("Spinbox")]})])
+
+    # A switch instead of a box with a cross; the round mark of "one of several" is drawn the same way.
+    def switch(key: str, track: str, knob: str, at: int) -> tk.PhotoImage:
+        pictures[key] = picture(root, 34, 18, GROUND, [("box", 0, 0, 34, 18, 9, track),
+                                                        ("box", at, 3, at + 12, 15, 6, knob)])
+        return pictures[key]
+
+    def mark(key: str, ring: str, dot: str) -> tk.PhotoImage:
+        layers = [("box", 0, 0, 16, 16, 8, ring), ("box", 1.5, 1.5, 14.5, 14.5, 6.5, PANEL)]
+        if dot:
+            layers.append(("box", 4.5, 4.5, 11.5, 11.5, 3.5, dot))
+        pictures[key] = picture(root, 16, 16, GROUND, layers)
+        return pictures[key]
+
+    if "Fog.switch" not in style.element_names():
+        style.element_create("Fog.switch", "image", switch("off", LINE, HAZE, 3),
+                             ("disabled", "selected", switch("on, disabled", SUBTLE, LINE, 19)),
+                             ("disabled", switch("off, disabled", FAINT, LINE, 3)),
+                             ("selected", switch("on", EMBER, EMBER_INK, 19)), sticky="w", width=44, height=20)
+        style.element_create("Fog.mark", "image", mark("no", HAZE, ""), ("selected", mark("yes", EMBER, EMBER)),
+                             sticky="w", width=24, height=20)
+    for name, element in (("Checkbutton", "Fog.switch"), ("Radiobutton", "Fog.mark")):
+        style.configure(f"T{name}", background=GROUND, foreground=MIST, padding=(0, 3))
+        style.map(f"T{name}", background=[("active", GROUND)], foreground=[("disabled", LINE)])
+        style.layout(f"T{name}", [(f"{name}.padding", {"sticky": "nswe", "children": [
+            (element, {"side": "left", "sticky": ""}), (f"{name}.label", {"side": "left", "sticky": "nswe"})]})])
+
+    # Lists: rows on the window itself, the chosen one tinted.
+    style.layout("Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
+    style.configure("Treeview", background=GROUND, fieldbackground=GROUND, foreground=MIST, rowheight=30,
+                    borderwidth=0)
     style.map("Treeview", background=[("selected", SOFT)], foreground=[("selected", MIST)])
-    style.configure("Treeview.Heading", background=GROUND, foreground=HAZE, relief="flat")
+    style.configure("Treeview.Heading", background=GROUND, foreground=HAZE, relief="flat", borderwidth=0,
+                    bordercolor=GROUND, lightcolor=GROUND, darkcolor=GROUND, padding=(4, 6))
     style.map("Treeview.Heading", background=[("active", GROUND)])
-    style.configure("TLabelframe", background=GROUND, bordercolor=LINE)
-    style.configure("TLabelframe.Label", background=GROUND, foreground=HAZE)
-    style.configure("Vertical.TScrollbar", background=PANEL, arrowcolor=HAZE)
+    style.configure("TLabelframe", background=GROUND, borderwidth=0, relief="flat", labelmargins=(0, 0, 0, 8))
+    style.configure("TLabelframe.Label", background=GROUND, foreground=MIST, font=(family, 10, "bold"))
+    for name, trough in (("Vertical.TScrollbar", GROUND), ("Side.Vertical.TScrollbar", SIDE)):
+        style.layout(name, [("Vertical.Scrollbar.trough", {"sticky": "ns", "children": [
+            ("Vertical.Scrollbar.thumb", {"expand": "1", "sticky": "nswe"})]})])
+        style.configure(name, background=LINE, troughcolor=trough, bordercolor=trough, lightcolor=LINE,
+                        darkcolor=LINE, gripcount=0, arrowsize=8, borderwidth=0)
+        style.map(name, background=[("active", HAZE)], lightcolor=[("active", HAZE)], darkcolor=[("active", HAZE)])
+
+
+_shapes: dict[tuple[Any, ...], list[list[Any]]] = {}  # what `picture` worked out, without the colours
+
+
+def picture(root: tk.Misc, width: int, height: int, back: str, layers: list[tuple[Any, ...]]) -> tk.PhotoImage:
+    """`dots` as a picture."""
+    image = tk.PhotoImage(master=root, width=width, height=height)
+    image.put(" ".join("{" + " ".join(row) + "}" for row in dots(width, height, back, layers)))
+    return image
+
+
+def dots(width: int, height: int, back: str, layers: list[tuple[Any, ...]]) -> list[list[str]]:
+    """The colours of a small picture with smooth edges, painted layer over layer onto `back`.
+
+    A layer is ("box", left, top, right, bottom, radius, colour) or ("line", points, width, colour). Each dot is
+    looked at in 3 × 3 places, so round corners and slanted lines are not jagged. Which layer shows where is
+    worked out once per shape; the same shape in other colours only mixes them.
+    """
+    def covers(layer: tuple[Any, ...], x: float, y: float) -> bool:
+        if layer[0] == "box":
+            _kind, left, top_, right, bottom, radius = layer
+            if not (left <= x <= right and top_ <= y <= bottom):
+                return False
+            dx = max(left + radius - x, x - (right - radius), 0)
+            dy = max(top_ + radius - y, y - (bottom - radius), 0)
+            return dx * dx + dy * dy <= radius * radius
+        _kind, points, thick = layer
+        for n in range(0, len(points) - 2, 2):
+            ax, ay, bx, by = points[n:n + 4]
+            along = max(0.0, min(1.0, ((x - ax) * (bx - ax) + (y - ay) * (by - ay))
+                                 / (((bx - ax) ** 2 + (by - ay) ** 2) or 1)))
+            if (x - ax - along * (bx - ax)) ** 2 + (y - ay - along * (by - ay)) ** 2 <= (thick / 2) ** 2:
+                return True
+        return False
+
+    def top(x: float, y: float) -> int:
+        """The uppermost layer at this place; 0 is the ground."""
+        for number in range(len(forms), 0, -1):
+            if covers(forms[number - 1], x, y):
+                return number
+        return 0
+
+    forms = tuple(layer[:-1] for layer in layers)
+    shape = _shapes.get((width, height, forms))
+    if shape is None:
+        places = (1 / 6, 1 / 2, 5 / 6)
+        # A dot whose four corners show the same layer is all that layer; only the others are looked at closely.
+        # A thin line can pass between the corners, so a picture with lines is looked at closely all over.
+        lines = any(form[0] == "line" for form in forms)
+        corners = [] if lines else [[top(x, y) for x in range(width + 1)] for y in range(height + 1)]
+        shape = []
+        for y in range(height):
+            row: list[Any] = []
+            for x in range(width):
+                if not lines:
+                    first = corners[y][x]
+                    if first == corners[y][x + 1] == corners[y + 1][x] == corners[y + 1][x + 1]:
+                        row.append(first)
+                        continue
+                seen = [0] * (len(forms) + 1)
+                for oy in places:
+                    for ox in places:
+                        seen[top(x + ox, y + oy)] += 1
+                row.append(seen)
+            shape.append(row)
+        _shapes[(width, height, forms)] = shape
+
+    names = [back] + [layer[-1] for layer in layers]
+    inks = [(int(name[1:3], 16), int(name[3:5], 16), int(name[5:7], 16)) for name in names]
+    rows = []
+    for line in shape:
+        row = []
+        for dot in line:
+            if isinstance(dot, int):
+                row.append(names[dot])
+            else:
+                red, green, blue = (sum(ink[part] * share for ink, share in zip(inks, dot)) // 9 for part in range(3))
+                row.append(f"#{red:02x}{green:02x}{blue:02x}")
+        rows.append(row)
+    return rows
 
 
 class Dialog(tk.Toplevel):
@@ -576,9 +755,18 @@ def table(parent: tk.Misc, columns: list[tuple[str, str, int]], height: int = 8)
         tree.heading(name, text=heading, anchor="w")
         tree.column(name, width=width, anchor="w", stretch=True)
     bar = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
-    tree.configure(yscrollcommand=bar.set)
+
+    def scrolled(first: str, last: str) -> None:
+        """The bar is only there while the list is longer than its place."""
+        bar.set(first, last)
+        needed = float(first) > 0 or float(last) < 1
+        if needed and not bar.winfo_manager():
+            bar.pack(side="right", fill="y")
+        elif not needed and bar.winfo_manager():
+            bar.pack_forget()
+
+    tree.configure(yscrollcommand=scrolled)
     tree.pack(side="left", fill="both", expand=True)
-    bar.pack(side="right", fill="y")
     tree.frame = frame  # type: ignore[attr-defined]
     return tree
 
@@ -757,8 +945,8 @@ class SequencesTab(Tab):
         self.rowconfigure(0, weight=1)
         left = ttk.Frame(self)
         left.grid(row=0, column=0, sticky="ns", padx=(0, 14))
-        self.names = tk.Listbox(left, width=22, height=10, exportselection=False, background=PANEL, foreground=MIST,
-                                selectbackground=EMBER, selectforeground=EMBER_INK, highlightthickness=0,
+        self.names = tk.Listbox(left, width=22, height=10, exportselection=False, background=GROUND, foreground=MIST,
+                                selectbackground=SOFT, selectforeground=MIST, highlightthickness=0,
                                 borderwidth=0, activestyle="none")
         self.names.pack(fill="both", expand=True)
         self.names.bind("<<ListboxSelect>>", lambda _event: self.show_entries())
@@ -787,7 +975,7 @@ class SequencesTab(Tab):
         self.button(bar, t("Add…"), self.add).pack(side="left")
         self.button(bar, t("Edit…"), self.edit).pack(side="left", padx=(6, 0))
         self.button(bar, t("Remove"), self.remove).pack(side="left", padx=(6, 0))
-        self.button(bar, "↑", lambda: self.move(-1)).pack(side="left", padx=(18, 0))
+        self.button(bar, "↑", lambda: self.move(-1)).pack(side="left", padx=(10, 0))
         self.button(bar, "↓", lambda: self.move(1)).pack(side="left", padx=(6, 0))
         self.button(bar, t("Launch sequence"), self.launch, accent=True, action=True).pack(side="right")
         delay = ttk.Frame(right)
@@ -798,7 +986,7 @@ class SequencesTab(Tab):
         spin.pack(side="left", padx=(8, 0))
         spin.bind("<FocusOut>", lambda _event: self.app.guard(self.store)())
         self.button(delay, t("Arrange windows…"), self.arrange).pack(side="right")
-        ttk.Label(right, style="Hint.TLabel", wraplength=600, justify="left",
+        ttk.Label(right, style="Hint.TLabel", wraplength=500, justify="left",
                   text=t("With a preset, Fog Launch waits at least 30 seconds so the game can read it.") + " "
                   + t("–: current settings, the folder from the settings, the game decides.")).pack(
             anchor="w", pady=(6, 0))
@@ -1066,14 +1254,14 @@ class GraphicsTab(PresetTab):
         self.levels = [t("Low"), t("Medium"), t("High"), t("Ultra"), "4"]
         self.variables: dict[str, tk.Variable] = {}
         self.widgets: dict[str, tk.Widget] = {}
-        general = ttk.LabelFrame(self.area, text=t("Display and sound"), padding=10)
-        general.pack(side="left", fill="y", padx=(0, 14))
+        general = ttk.LabelFrame(self.area, text=t("Display and sound"))
+        general.pack(side="left", fill="y", padx=(0, 28))
         labels = {
             "width": "Width", "height": "Height", "fullscreen": "Display mode", "fps": "FPS limit (0 = none)",
             "render_scale": "Render scale in %", "vsync": "VSync", "dynamic_resolution": "Dynamic resolution",
             "main_volume": "Main volume", "menu_music_volume": "Menu music volume",
         }
-        quality = ttk.LabelFrame(self.area, text=t("Quality"), padding=10)
+        quality = ttk.LabelFrame(self.area, text=t("Quality"))
         quality.pack(side="left", fill="y")
         ttk.Label(quality, style="Hint.TLabel", wraplength=440, justify="left",
                   text=t("Greyed-out fields are not in this file and stay untouched.")).grid(
@@ -1089,13 +1277,13 @@ class GraphicsTab(PresetTab):
             if field.kind == "quality" and row >= half:
                 row, column = row - half, 2
             ttk.Label(parent, text=t(label)).grid(
-                row=row, column=column, sticky="w", pady=3, padx=(18 if column else 0, 14))
+                row=row, column=column, sticky="w", pady=3, padx=(18 if column else 0, 10))
             if field.kind == "bool":
                 variable: tk.Variable = tk.BooleanVar()
                 widget: tk.Widget = ttk.Checkbutton(parent, variable=variable)
             elif field.kind == "quality":
                 variable = tk.StringVar()
-                widget = ttk.Combobox(parent, textvariable=variable, values=self.levels, state="readonly", width=9)
+                widget = ttk.Combobox(parent, textvariable=variable, values=self.levels, state="readonly", width=7)
             elif field.name == "fullscreen":
                 variable = tk.StringVar()
                 widget = ttk.Combobox(parent, textvariable=variable, values=self.modes, state="readonly", width=18)
@@ -1372,11 +1560,11 @@ class LogPage(Tab):
                   text=t("What Legendary and Fog Launch reported. The newest lines are at the bottom.")).pack(side="left")
         ttk.Button(bar, text=t("Clear log"), command=app.clear_log).pack(side="right")
         ttk.Button(bar, text=t("Copy log"), command=app.copy_log).pack(side="right", padx=(0, 6))
-        frame = tk.Frame(self, background=SIDE, highlightthickness=1, highlightbackground=HAIR)
+        frame = tk.Frame(self, background=SIDE)
         frame.pack(fill="both", expand=True)
         self.text = tk.Text(frame, background=SIDE, foreground=HAZE, insertbackground=MIST, borderwidth=0,
                             highlightthickness=0, padx=12, pady=10, state="disabled", wrap="word")
-        scroll = ttk.Scrollbar(frame, orient="vertical", command=self.text.yview)
+        scroll = ttk.Scrollbar(frame, orient="vertical", command=self.text.yview, style="Side.Vertical.TScrollbar")
         self.text.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
         self.text.pack(side="left", fill="both", expand=True)
@@ -1419,9 +1607,9 @@ class App(tk.Tk):
         head.pack(fill="x")
         self.page_title = ttk.Label(head, style="Page.TLabel")
         self.page_title.pack(side="left")
-        pill = ttk.Frame(head, style="Pill.TFrame", padding=(9, 2, 10, 2))
-        pill.pack(side="left", padx=(12, 0))
-        self.status_dot = ttk.Label(pill, text="●", style="Idle.Pill.TLabel", font=("TkDefaultFont", 7))
+        pill = ttk.Frame(head)
+        pill.pack(side="left", padx=(16, 0))
+        self.status_dot = ttk.Label(pill, text="●", style="Idle.Dot.TLabel")
         self.status_dot.pack(side="left", padx=(0, 6))
         self.status = tk.StringVar(value=t("Ready"))
         self.status_label = ttk.Label(pill, textvariable=self.status, style="Idle.Pill.TLabel")
@@ -1430,10 +1618,10 @@ class App(tk.Tk):
         self.cancel_button.pack(side="right")
         tk.Frame(main, background=HAIR, height=1).pack(fill="x")
 
-        self.call = tk.Frame(main, background=CALL, highlightthickness=1, highlightbackground=CALL_LINE)
+        self.call = tk.Frame(main, background=CALL)
         self.call_text = ttk.Label(self.call, style="Call.TLabel", wraplength=560, justify="left")
         self.call_text.pack(side="left", padx=14, pady=10)
-        self.call_button = ttk.Button(self.call, text=t("Show me"), command=self.follow_hint)
+        self.call_button = ttk.Button(self.call, text=t("Show me"), command=self.follow_hint, style="Call.TButton")
         self.call_button.pack(side="right", padx=14, pady=8)
         self.call_page = 0
 
@@ -1557,8 +1745,8 @@ class App(tk.Tk):
         """Set the status beside the page's name. `look`: "Idle", "Busy", "Good" or "Bad"."""
         look = "Bad" if bad else look or "Good"
         self.status.set(text)
-        for label in (self.status_dot, self.status_label):
-            label.configure(style=f"{look}.Pill.TLabel")
+        self.status_dot.configure(style=f"{look}.Dot.TLabel")
+        self.status_label.configure(style=f"{look}.Pill.TLabel")
 
     def write_log(self, text: str) -> None:
         """Add to the log. It keeps the newest LOG_LINES lines and stays where the user scrolled to."""

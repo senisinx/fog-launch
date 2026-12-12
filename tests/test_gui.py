@@ -152,7 +152,22 @@ class WindowTests(Sandbox):
         self.assertEqual(str(self.app.status_label.cget("style")), "Bad.Pill.TLabel")
         self.app.say("fine again")
         self.assertEqual(str(self.app.status_label.cget("style")), "Good.Pill.TLabel")
-        self.assertEqual(str(self.app.status_dot.cget("style")), "Good.Pill.TLabel")
+        self.assertEqual(str(self.app.status_dot.cget("style")), "Good.Dot.TLabel")
+
+    def test_the_round_surfaces_are_drawn_smoothly_and_large_enough(self):
+        rows = gui.dots(14, 14, "#000000", [("box", 0, 0, 14, 14, 6, "#ffffff")])
+        self.assertEqual((rows[7][7], rows[0][7]), ("#ffffff", "#ffffff"))
+        self.assertNotIn(rows[0][0], ("#ffffff", rows[1][1]), "the corner fades out instead of ending in a step")
+        self.assertEqual(rows[0][0], rows[13][13])
+        # ttk copies a stretched picture's middle piece by piece; from a tiny picture that freezes Tk on Windows
+        for key in ("button", "accent focus", "field", "call"):
+            picture = self.app.fog_pictures[key]
+            self.assertEqual((picture.width(), picture.height()), gui.BOX)
+        self.assertGreaterEqual(min(gui.BOX) - 2 * gui.RADIUS, 16)
+        style = gui.ttk.Style(self.app)
+        self.assertIn("Fog.button", str(style.layout("TButton")))
+        self.assertIn("Fog.switch", str(style.layout("TCheckbutton")))
+        self.assertNotIn("field", str(style.layout("Treeview")), "lists have no frame")
 
     def test_the_sidebar_shows_one_page_at_a_time(self):
         app = self.app
