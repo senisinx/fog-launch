@@ -163,9 +163,9 @@ def check_exe(exe: Path, texts: dict[str, str]) -> list[str]:
 
 
 def build(release: bool = True) -> list[str]:
-    import PyInstaller.__main__
-
     texts = collect()
+    import PyInstaller.__main__  # after the texts: the tests run without PyInstaller
+
     folder = ROOT / "build"
     folder.mkdir(exist_ok=True)
     (folder / TEXTS_NAME).write_bytes(compose(texts).encode("utf-8"))
