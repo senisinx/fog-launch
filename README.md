@@ -173,6 +173,7 @@ the program are not touched. Nothing is checked or downloaded in the background.
 | `fog_launch/store.py` | Fog Launch's own settings file and the DPAPI encryption |
 | `fog_launch/update.py` | Updates and the Legendary download: the only code that goes online |
 | `get_legendary.py` | Downloads Legendary from the command line |
+| `build_exe.py` | Builds `FogLaunch.exe` with the license texts of everything packed into it |
 
 ## Tests
 
@@ -187,4 +188,4 @@ the missing ones.
 ## License
 
 Free to use and to pass on unchanged; changes only with permission. See [LICENSE](LICENSE) and
-[THIRD_PARTY.md](THIRD_PARTY.md).
+[THIRD_PARTY.md](THIRD_PARTY.md). The full license texts of the packed parts are in the program: Settings, "Licenses…".

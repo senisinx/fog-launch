@@ -40,7 +40,7 @@ jobs:
       - name: Build FogLaunch.exe
         run: |
           python -m pip install pyinstaller==6.11.1
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name FogLaunch --icon fog_launch/assets/icon.ico --add-data "fog_launch/assets;fog_launch/assets" fog_launch.pyw
+          python build_exe.py
       - name: Source ZIP
         shell: bash
         # The folder inside is dropped by fog_launch/update.py (apply_zip), like GitHub's own archive.

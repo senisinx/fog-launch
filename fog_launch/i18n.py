@@ -51,6 +51,9 @@ GERMAN = {
     "Ready": "Bereit",
     "Done: {what}": "Fertig: {what}",
     "Clear log": "Protokoll leeren",
+    "Licenses…": "Lizenzen…",
+    "Licenses": "Lizenzen",
+    "The license texts could not be read: {error}": "Die Lizenztexte konnten nicht gelesen werden: {error}",
     "Copy log": "Protokoll kopieren",
     "Log": "Protokoll",
     "What Legendary and Fog Launch reported. The newest lines are at the bottom.":
