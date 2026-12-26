@@ -9,7 +9,7 @@ und Eingabe-Presets, Fensterpositionen. Windows 10/11, Fenster mit Tkinter, Epic
 ```bash
 python -m fog_launch
 python -m unittest discover -s tests -t .
-python -m pyflakes fog_launch tests get_legendary.py fog_launch.pyw
+python -m pyflakes fog_launch tests get_legendary.py build_exe.py fog_launch.pyw
 ```
 
 Nur Standardbibliothek (Python ≥ 3.11), keine Pakete zur Laufzeit. CI (`.github/workflows/tests.yml`): pyflakes

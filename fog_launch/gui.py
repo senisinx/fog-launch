@@ -108,6 +108,21 @@ def say(error: FogError) -> str:
     return t(error.template, **error.values)
 
 
+def license_text() -> str:
+    """Fog Launch's terms and the licenses of the parts of others.
+
+    build_exe.py packs the full texts into FogLaunch.exe as licenses.txt. A copy
+    that runs from source holds no parts of others and shows its two own files.
+    """
+    root = ASSETS.parent.parent
+    packed = root / "licenses.txt"
+    files = [packed] if packed.is_file() else [root / "LICENSE", root / "THIRD_PARTY.md"]
+    try:
+        return "\n\n".join(file.read_text(encoding="utf-8") for file in files)
+    except OSError as error:
+        raise FogError("The license texts could not be read: {error}", error=error) from error
+
+
 def open_folder(path: Path) -> None:
     if os.name == "nt":
         os.startfile(path)  # type: ignore[attr-defined]
@@ -387,6 +402,28 @@ class Dialog(tk.Toplevel):
         self.grab_set()
         self.wait_window()
         return self.result
+
+
+class LicenseWindow(tk.Toplevel):
+    """The license texts, to read and copy."""
+
+    def __init__(self, parent: tk.Misc, content: str):
+        super().__init__(parent)
+        self.title(t("Licenses"))
+        self.configure(background=SIDE)
+        self.geometry("820x600")
+        self.minsize(480, 300)
+        self.transient(parent.winfo_toplevel())
+        self.text = tk.Text(self, background=SIDE, foreground=HAZE, insertbackground=MIST, borderwidth=0,
+                            highlightthickness=0, padx=16, pady=12, wrap="word", width=1, height=1)
+        scroll = ttk.Scrollbar(self, orient="vertical", command=self.text.yview, style="Side.Vertical.TScrollbar")
+        self.text.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        self.text.pack(side="left", fill="both", expand=True)
+        self.text.insert("1.0", content)
+        self.text.configure(state="disabled")
+        self.bind("<Escape>", lambda _event: self.destroy())
+        self.text.focus_set()
 
 
 class AskName(Dialog):
@@ -1468,6 +1505,7 @@ class SettingsTab(Tab):
         self.button(bar, t("Take over from Better Together…"), self.app.take_over, action=True).pack(side="left")
         self.button(bar, t("Open Fog Launch's data folder"), lambda: open_folder(self.manager.config.dir)).pack(
             side="left", padx=(6, 0))
+        self.button(bar, t("Licenses…"), lambda: LicenseWindow(self, license_text())).pack(side="left", padx=(6, 0))
         ttk.Label(
             self, style="Hint.TLabel", wraplength=800, justify="left",
             text=t(
